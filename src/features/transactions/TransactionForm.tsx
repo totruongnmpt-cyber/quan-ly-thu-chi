@@ -1,11 +1,11 @@
-import { ArrowRight } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ArrowRight, ChevronRight } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { IconBubble } from '@/components/Icon';
-import { Field, Modal, MoneyInput, Segmented, clsx } from '@/components/ui';
+import { Field, Modal, Segmented, clsx } from '@/components/ui';
 import { useAccounts, useAction, useCategories } from '@/hooks/data';
 import { api } from '@/lib/api';
-import { nowTimeVN, todayVN, vnd } from '@/lib/format';
-import type { Attachment, Transaction } from '@/types';
+import { formatAmountInput, nowTimeVN, parseAmountInput, todayVN, vnd } from '@/lib/format';
+import type { Account, Attachment, Category, Transaction } from '@/types';
 import { AttachmentPicker } from './Attachments';
 import type { TxFormOpen } from './TxFormProvider';
 
@@ -144,9 +144,15 @@ export function TransactionForm({ type: initialType, edit, copyFrom, accountId, 
             { value: 'TRANSFER', label: 'Chuyển tiền', tone: 'text-primary' },
           ]}
         />
-        <Field label="Số tiền">
-          <MoneyInput id="tx-amount" value={amount} onChange={setAmount} autoFocus big />
-        </Field>
+        <AmountCard
+          type={type}
+          amount={amount}
+          setAmount={setAmount}
+          accounts={accounts}
+          account={account}
+          setAccount={setAccount}
+          showAccounts={type !== 'TRANSFER'}
+        />
 
         {type === 'TRANSFER' ? (
           <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
@@ -191,44 +197,11 @@ export function TransactionForm({ type: initialType, edit, copyFrom, accountId, 
             )}
             <div>
               <span className="label">Danh mục</span>
-              <div className="grid grid-cols-4 gap-1 sm:grid-cols-5">
-                {parents.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setCategory(c.id)}
-                    className={clsx('flex flex-col items-center gap-1 rounded-xl border p-1.5 text-center text-[10.5px] leading-tight transition', category === c.id ? 'border-primary bg-primary/10' : 'border-transparent hover:bg-latte/50')}
-                  >
-                    <IconBubble name={c.icon} color={c.color} size={40} />
-                    <span className="line-clamp-2">{c.name}</span>
-                  </button>
-                ))}
-              </div>
-              {parents
-                .filter((p) => childrenOf(p.id).length && (category === p.id || childrenOf(p.id).some((c) => c.id === category)))
-                .map((p) => (
-                  <div key={p.id} className="mt-2 flex flex-wrap gap-1.5">
-                    {childrenOf(p.id).map((c) => (
-                      <button key={c.id} type="button" onClick={() => setCategory(c.id)} className={clsx('chip', category === c.id && 'chip-active')}>
-                        {c.name}
-                      </button>
-                    ))}
-                  </div>
-                ))}
+              <CategoryGrid parents={parents} childrenOf={childrenOf} category={category} setCategory={setCategory} />
             </div>
-            <Field label={type === 'INCOME' ? 'Nhận vào tài khoản' : 'Chi từ tài khoản'}>
-              <div className="flex flex-wrap gap-1.5">
-                {accounts.map((a) => (
-                  <button key={a.id} type="button" onClick={() => setAccount(a.id)} className={clsx('chip', account === a.id && 'chip-active')}>
-                    <span className="h-2 w-2 rounded-full" style={{ background: a.color }} />
-                    {a.name}
-                  </button>
-                ))}
-              </div>
-            </Field>
           </>
         )}
-        {account && accName(account) && <p className="-mt-2 text-[11px] text-muted">Số dư hiện tại {accName(account)!.name}: {vnd(accName(account)!.balance)}</p>}
+        {type === 'TRANSFER' && account && accName(account) && <p className="-mt-2 text-[11px] text-muted">Số dư hiện tại {accName(account)!.name}: {vnd(accName(account)!.balance)}</p>}
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Ngày">
@@ -254,5 +227,163 @@ export function TransactionForm({ type: initialType, edit, copyFrom, accountId, 
         <p className="hidden text-[11px] text-muted md:block">Mẹo: nhấn Ctrl + Enter để lưu nhanh.</p>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * Khối nổi bật: số tiền (chữ lớn, màu theo loại) + nguồn tiền ngay bên dưới.
+ * Nút "000" thêm 3 số 0 một lần (thường chi từ vài chục nghìn); vẫn gõ số lẻ bình thường.
+ */
+function AmountCard({
+  type,
+  amount,
+  setAmount,
+  accounts,
+  account,
+  setAccount,
+  showAccounts,
+}: {
+  type: FormType;
+  amount: number | null;
+  setAmount: (v: number | null) => void;
+  accounts: Account[];
+  account: number | null;
+  setAccount: (id: number) => void;
+  showAccounts: boolean;
+}) {
+  const tone = type === 'EXPENSE' ? 'expense' : type === 'INCOME' ? 'income' : 'primary';
+  const ref = useRef<HTMLInputElement>(null);
+  const keep = (e: React.PointerEvent | React.MouseEvent) => e.preventDefault(); // giữ bàn phím không bị đóng khi bấm nút
+  const times = (k: number) => {
+    if (!amount) return;
+    const n = amount * k;
+    if (Number.isSafeInteger(n) && n <= 999_999_999_999) setAmount(n);
+    ref.current?.focus();
+  };
+  const acc = accounts.find((a) => a.id === account);
+  const label = type === 'INCOME' ? 'Nhận vào' : 'Chi từ';
+  return (
+    <div
+      className="-mx-1 rounded-2xl border p-3 shadow-sm"
+      style={{ borderColor: `rgb(var(--c-${tone}) / 0.35)`, background: `linear-gradient(135deg, rgb(var(--c-${tone}) / 0.10), rgb(var(--c-${tone}) / 0.03))` }}
+    >
+      <label htmlFor="tx-amount" className="text-[12px] font-medium text-muted">
+        Số tiền
+      </label>
+      <div className="mt-0.5 flex items-center gap-2">
+        <input
+          ref={ref}
+          id="tx-amount"
+          className="num min-w-0 flex-1 bg-transparent text-[34px] font-bold leading-tight outline-none placeholder:text-muted/40"
+          style={{ color: `rgb(var(--c-${tone}))` }}
+          inputMode="numeric"
+          autoComplete="off"
+          autoFocus
+          placeholder="0"
+          value={amount === null ? '' : formatAmountInput(String(amount))}
+          onChange={(e) => setAmount(parseAmountInput(e.target.value))}
+        />
+        <span className="text-xl font-semibold" style={{ color: `rgb(var(--c-${tone}))` }}>
+          đ
+        </span>
+      </div>
+      <div className="mt-2 flex gap-1.5">
+        <button type="button" onPointerDown={keep} onMouseDown={keep} onClick={() => times(1000)} disabled={!amount} className="h-9 flex-1 rounded-xl bg-surface text-[15px] font-bold shadow-sm disabled:opacity-40" aria-label="Thêm 000">
+          ,000
+        </button>
+        <button type="button" onPointerDown={keep} onMouseDown={keep} onClick={() => times(10)} disabled={!amount} className="h-9 w-14 rounded-xl bg-surface text-[15px] font-semibold shadow-sm disabled:opacity-40" aria-label="Thêm 0">
+          0
+        </button>
+        {amount !== null && (
+          <button type="button" onPointerDown={keep} onMouseDown={keep} onClick={() => { setAmount(null); ref.current?.focus(); }} className="h-9 rounded-xl px-3 text-[13px] text-muted">
+            Xóa
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-[11px] text-muted">Gõ 50 rồi bấm ,000 → 50.000 đ</p>
+
+      {showAccounts && (
+        <div className="mt-3 border-t pt-2.5" style={{ borderColor: `rgb(var(--c-${tone}) / 0.2)` }}>
+          <div className="mb-1.5 flex items-baseline justify-between text-[12px]">
+            <span className="font-medium text-muted">{label}</span>
+            {acc && <span className="text-muted">Số dư: <b className="num text-ink">{vnd(acc.balance)}</b></span>}
+          </div>
+          <div className="no-scrollbar -mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5">
+            {accounts.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => setAccount(a.id)}
+                className={clsx('flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-2.5 py-1.5 text-[13px] font-medium transition', account === a.id ? 'bg-surface shadow-sm' : 'border-transparent bg-surface/60 text-muted')}
+                style={account === a.id ? { borderColor: a.color } : undefined}
+              >
+                <IconBubble name={a.icon} color={a.color} size={22} />
+                {a.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Lưới danh mục 4 cột; chọn danh mục có mục con thì bảng mục con hiện ngay dưới hàng đó để chọn tiếp. */
+function CategoryGrid({
+  parents,
+  childrenOf,
+  category,
+  setCategory,
+}: {
+  parents: Category[];
+  childrenOf: (id: number) => Category[];
+  category: number | null;
+  setCategory: (id: number) => void;
+}) {
+  const COLS = 4;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const openParent = parents.find((p) => p.id === category || childrenOf(p.id).some((c) => c.id === category));
+  const kids = openParent ? childrenOf(openParent.id) : [];
+  const idx = openParent ? parents.indexOf(openParent) : -1;
+  const rowEnd = idx < 0 ? -1 : Math.min(parents.length - 1, Math.floor(idx / COLS) * COLS + COLS - 1);
+  useEffect(() => {
+    if (kids.length) panelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [openParent?.id, kids.length]);
+  return (
+    <div className="grid grid-cols-4 gap-1">
+      {parents.map((c, i) => (
+        <Fragment key={c.id}>
+          <button
+            type="button"
+            onClick={() => setCategory(c.id)}
+            className={clsx('flex flex-col items-center gap-1 rounded-xl border p-1.5 text-center text-[10.5px] leading-tight transition', openParent?.id === c.id ? 'border-primary bg-primary/10' : 'border-transparent hover:bg-latte/50')}
+          >
+            <IconBubble name={c.icon} color={c.color} size={40} />
+            <span className="line-clamp-2">{c.name}</span>
+          </button>
+          {i === rowEnd && kids.length > 0 && openParent && (
+            <div ref={panelRef} className="col-span-4 my-1 rounded-2xl border p-2.5" style={{ borderColor: openParent.color + '66', background: openParent.color + '14' }}>
+              <p className="mb-1.5 flex items-center gap-1 text-[12px] font-medium" style={{ color: openParent.color }}>
+                {openParent.name} <ChevronRight size={13} /> chọn chi tiết
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {kids.map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setCategory(k.id)}
+                    className={clsx('flex items-center gap-1.5 rounded-full border bg-surface py-1 pl-1 pr-3 text-[13px] transition', category === k.id ? 'font-semibold shadow-sm' : 'border-transparent')}
+                    style={category === k.id ? { borderColor: openParent.color } : undefined}
+                  >
+                    <IconBubble name={k.icon} color={k.color || openParent.color} size={24} />
+                    {k.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </Fragment>
+      ))}
+    </div>
   );
 }
