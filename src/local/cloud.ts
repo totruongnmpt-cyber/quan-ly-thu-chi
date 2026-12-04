@@ -147,8 +147,8 @@ async function token(): Promise<string> {
 // ---------- Firestore (REST) ----------
 const root = () => `projects/${cfg().projectId}/databases/(default)/documents`;
 const API = () => `https://firestore.googleapis.com/v1/${root()}`;
-const userPath = (p: string) => `users/${meta.uid}/${p}`;
-const fullName = (p: string) => `${root()}/${userPath(p)}`;
+const userPath = (p: string, uid = meta.uid) => `users/${uid}/${p}`;
+const fullName = (p: string, uid = meta.uid) => `${root()}/${userPath(p, uid)}`;
 
 type FsValue = { stringValue?: string; integerValue?: string; bytesValue?: string };
 type FsDoc = { name: string; fields?: Record<string, FsValue>; updateTime?: string };
@@ -197,17 +197,18 @@ const rid = () => Date.now().toString(36) + '-' + Math.random().toString(36).sli
 
 interface Write {
   update?: { name: string; fields: Record<string, FsValue> };
+  updateMask?: { fieldPaths: string[] };
   delete?: string;
   currentDocument?: { exists?: boolean; updateTime?: string };
 }
 async function commit(writes: Write[]) {
   if (writes.length) await fs(':commit', { method: 'POST', body: JSON.stringify({ writes }) });
 }
-async function batchGet(paths: string[]): Promise<Map<string, FsDoc | null>> {
+async function batchGet(paths: string[], uid = meta.uid): Promise<Map<string, FsDoc | null>> {
   const out = new Map<string, FsDoc | null>();
   for (let i = 0; i < paths.length; i += 20) {
     const part = paths.slice(i, i + 20);
-    const res = await fs(':batchGet', { method: 'POST', body: JSON.stringify({ documents: part.map(fullName) }) });
+    const res = await fs(':batchGet', { method: 'POST', body: JSON.stringify({ documents: part.map((p) => fullName(p, uid)) }) });
     const arr = (await res!.json()) as { found?: FsDoc; missing?: string }[];
     for (const r of arr) {
       if (r.found) out.set(r.found.name, r.found);
@@ -227,11 +228,11 @@ async function writeChunks(prefix: string, bytes: Uint8Array) {
   }
   return n;
 }
-async function readChunks(prefix: string, n: number) {
+async function readChunks(prefix: string, n: number, uid = meta.uid) {
   const paths = Array.from({ length: n }, (_, k) => `${prefix}~${k}`);
-  const docs = await batchGet(paths);
+  const docs = await batchGet(paths, uid);
   const parts = paths.map((p) => {
-    const d = docs.get(fullName(p));
+    const d = docs.get(fullName(p, uid));
     const v = d?.fields?.data?.bytesValue;
     if (v === undefined) throw new Error('Thiếu một phần dữ liệu trên máy chủ, chưa thay đổi gì trên máy này');
     return unb64(v);
@@ -258,6 +259,7 @@ interface Head {
   device: string;
   updatedAt: string;
   updateTime: string; // do Firestore cấp, dùng làm điều kiện ghi
+  hasProfile?: boolean;
 }
 
 async function getHead(): Promise<Head | null> {
@@ -273,6 +275,7 @@ async function getHead(): Promise<Head | null> {
     device: f.device?.stringValue ?? '',
     updatedAt: f.updatedAt?.stringValue ?? d.updateTime ?? '',
     updateTime: d.updateTime ?? '',
+    hasProfile: !!f.login?.stringValue,
   };
 }
 
@@ -282,6 +285,18 @@ async function downloadHead(h: Head) {
   const err = engine.validateDbBytes(bytes);
   if (err) throw new Error('Bản trên tài khoản không đọc được: ' + err);
   return bytes;
+}
+
+/** Thông tin hiển thị ở trang Quản trị: tên đăng nhập, tên hiển thị, số giao dịch. */
+function profileFields(): Record<string, FsValue> {
+  const db = engine.getDb();
+  const p = db.prepare('SELECT display_name FROM profiles ORDER BY id LIMIT 1').get() as { display_name: string } | undefined;
+  const c = db.prepare('SELECT COUNT(*) n FROM transactions WHERE deleted_at IS NULL').get() as { n: number } | undefined;
+  return {
+    login: { stringValue: meta.login ?? '' },
+    name: { stringValue: p?.display_name ?? '' },
+    txCount: { integerValue: String(c?.n ?? 0) },
+  };
 }
 
 function deviceName() {
@@ -295,9 +310,11 @@ function deviceName() {
 
 /** Đẩy bản trên máy lên. prev = bản đang có trên tài khoản (null nếu chưa có). Ném PreconditionError nếu máy khác vừa đẩy bản mới. */
 async function pushLocal(prev: Head | null, verify: boolean) {
+  let profile: Record<string, FsValue> = {};
   const bytes = await exclusive(async () => {
     await engine.persist();
     meta.dirty = false; // thay đổi phát sinh sau thời điểm này sẽ đặt lại cờ
+    profile = profileFields();
     return engine.exportDbBytes();
   });
   const version = rid();
@@ -311,6 +328,7 @@ async function pushLocal(prev: Head | null, verify: boolean) {
       sha: { stringValue: sha },
       device: { stringValue: deviceName() },
       updatedAt: { stringValue: new Date().toISOString() },
+      ...profile,
     };
     try {
       await commit([{ update: { name: fullName('sync/head'), fields }, currentDocument: prev ? { updateTime: prev.updateTime } : { exists: false } }]);
@@ -460,7 +478,66 @@ async function syncOnce() {
   } else if (remoteChanged && localChanged) {
     pendingRemote = { head, bytes: await downloadHead(head) };
     set({ phase: 'conflict', message: 'Dữ liệu trên máy này và trên tài khoản đều có thay đổi mới', conflict: { remoteTime: head.updatedAt, remoteDevice: head.device } });
+  } else if (!head.hasProfile) {
+    // Tài khoản tạo từ bản cũ: bổ sung tên đăng nhập/tên hiển thị cho trang Quản trị, không đổi dữ liệu.
+    await commit([{ update: { name: fullName('sync/head'), fields: profileFields() }, updateMask: { fieldPaths: ['login', 'name', 'txCount'] }, currentDocument: { updateTime: head.updateTime } }]).catch(() => undefined);
   }
+}
+
+// ---------- Quản trị (chỉ đọc) ----------
+export interface AdminUser {
+  uid: string;
+  login: string;
+  name: string;
+  device: string;
+  updatedAt: string;
+  size: number;
+  txCount: number | null;
+  version: string;
+  chunks: number;
+  sha: string;
+}
+
+/** Danh sách mọi tài khoản đã đồng bộ. Chỉ chạy được khi Firestore Rules cho phép tài khoản đang đăng nhập là admin. */
+export async function adminListUsers(): Promise<AdminUser[]> {
+  if (!meta.enabled) throw new Error('Hãy đăng nhập tài khoản admin ở Cài đặt → Tài khoản đồng bộ');
+  let res: Response | null;
+  try {
+    res = await fs(':runQuery', { method: 'POST', body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'sync', allDescendants: true }] } }) });
+  } catch (e) {
+    if (/từ chối truy cập/.test((e as Error).message)) throw new Error(`Tài khoản "${meta.login}" chưa có quyền quản trị. Cần cập nhật Firestore Rules theo hướng dẫn.`, { cause: e });
+    throw e;
+  }
+  const rows = (await res!.json()) as { document?: FsDoc }[];
+  const out: AdminUser[] = [];
+  for (const r of rows) {
+    const d = r.document;
+    const m = d?.name.match(/\/users\/([^/]+)\/sync\/head$/);
+    if (!d || !m) continue;
+    const f = d.fields ?? {};
+    out.push({
+      uid: m[1],
+      login: displayLogin(f.login?.stringValue ?? ''),
+      name: f.name?.stringValue ?? '',
+      device: f.device?.stringValue ?? '',
+      updatedAt: f.updatedAt?.stringValue ?? d.updateTime ?? '',
+      size: Number(f.size?.integerValue ?? 0),
+      txCount: f.txCount?.integerValue !== undefined ? Number(f.txCount.integerValue) : null,
+      version: f.version?.stringValue ?? '',
+      chunks: Number(f.chunks?.integerValue ?? 0),
+      sha: f.sha?.stringValue ?? '',
+    });
+  }
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** Tải bản dữ liệu của một người dùng về bộ nhớ để xem (không lưu vào máy, không ghi lên tài khoản của họ). */
+export async function adminLoadUser(u: AdminUser): Promise<Uint8Array> {
+  const bytes = await readChunks(`db/${u.version}`, u.chunks, u.uid);
+  if (bytes.length !== u.size || (await sha256(bytes)) !== u.sha) throw new Error('Dữ liệu tải về không khớp mã kiểm tra (có thể người dùng vừa đồng bộ). Hãy tải lại danh sách.');
+  const err = engine.validateDbBytes(bytes);
+  if (err) throw new Error('Không đọc được dữ liệu: ' + err);
+  return bytes;
 }
 
 /** Chọn bản giữ lại khi xung đột. Bản không được chọn được cất vào danh sách sao lưu trên máy này. */
