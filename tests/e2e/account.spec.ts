@@ -234,9 +234,11 @@ test('trang Quản trị: admin xem danh sách và giao dịch của người d�
   await loginInSettings(user, true);
   await expect(user.getByText('đã đồng bộ', { exact: true })).toBeVisible();
   expect(fb.head('u1')!.fields.login).toEqual({ stringValue: 'thao' });
-  // người thường mở trang quản trị: bị từ chối
+  // người thường: không thấy nút Quản trị, mở thẳng đường dẫn thì như trang không tồn tại
+  await expect(user.getByRole('link', { name: 'Quản trị (admin)' })).toHaveCount(0);
   await user.goto('/admin');
-  await expect(user.getByText(/chưa có quyền quản trị/)).toBeVisible();
+  await expect(user.getByText('Không tìm thấy trang')).toBeVisible();
+  await expect(user.getByText('Phở bò sáng')).toHaveCount(0);
 
   await setup(admin, 'Quản trị');
   await loginInSettings(admin, true, 'admin');

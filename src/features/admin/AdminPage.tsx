@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Eye, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, Eye, RefreshCw, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
-import { Badge, Card, Empty, ErrorBox, Loading, Money, PageHeader, StatCard } from '@/components/ui';
+import { Badge, Card, ErrorBox, Loading, Money, PageHeader, StatCard } from '@/components/ui';
 import { useCloudState } from '@/features/sync/Sync';
 import { readAdminView, type AdminTx } from '@/local/adminView';
 import { adminListUsers, adminLoadUser, type AdminUser } from '@/local/cloud';
@@ -15,12 +16,16 @@ const kb = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` :
 export function AdminPage() {
   const c = useCloudState();
   const [user, setUser] = useState<AdminUser | null>(null);
-  const q = useQuery({ queryKey: ['admin-users', c.login], queryFn: adminListUsers, enabled: c.phase !== 'off', retry: false });
-  if (c.phase === 'off')
+  const q = useQuery({ queryKey: ['admin-users', c.login], queryFn: adminListUsers, enabled: !!c.admin, retry: false });
+  // Chỉ tài khoản admin mới thấy trang này; tài khoản khác thấy như trang không tồn tại.
+  if (c.phase !== 'off' && c.admin === undefined) return <Loading />;
+  if (!c.admin)
     return (
-      <div className="mx-auto max-w-3xl">
-        <PageHeader title="Quản trị" subtitle="Dành cho tài khoản admin" />
-        <Empty icon={<ShieldCheck size={28} />} title="Chưa đăng nhập tài khoản" text="Đăng nhập tài khoản admin ở Cài đặt → Xuất & sao lưu → Tài khoản đồng bộ, rồi mở lại trang này." />
+      <div className="flex flex-col items-center py-20 text-center">
+        <h1 className="page-title">Không tìm thấy trang</h1>
+        <Link to="/" className="btn-primary mt-4">
+          Về Tổng quan
+        </Link>
       </div>
     );
   if (user) return <UserView user={user} onBack={() => setUser(null)} />;

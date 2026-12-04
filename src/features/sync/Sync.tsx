@@ -347,9 +347,11 @@ function CloudCard() {
             <button className="btn-outline btn-sm" onClick={() => setChanging(!changing)}>
               <KeyRound size={14} /> Đổi mật khẩu tài khoản
             </button>
-            <Link to="/admin" className="btn-outline btn-sm">
-              <ShieldCheck size={14} /> Quản trị (admin)
-            </Link>
+            {s.admin && (
+              <Link to="/admin" className="btn-outline btn-sm">
+                <ShieldCheck size={14} /> Quản trị (admin)
+              </Link>
+            )}
             <button
               className="btn-ghost btn-sm text-expense"
               onClick={async () => {

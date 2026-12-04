@@ -29,6 +29,7 @@ export interface CloudState {
   lastSync: string | null;
   message?: string;
   conflict?: { remoteTime: string; remoteDevice: string };
+  admin?: boolean; // tài khoản đang đăng nhập có quyền quản trị (Firestore Rules cho phép liệt kê người dùng)
 }
 
 interface Meta {
@@ -498,6 +499,19 @@ export interface AdminUser {
   sha: string;
 }
 
+/** Hỏi thử máy chủ xem tài khoản này có quyền quản trị không (1 lượt đọc). Không có quyền thì ẩn trang Quản trị. */
+async function probeAdmin() {
+  const login = meta.login;
+  let ok: boolean;
+  try {
+    await fs(':runQuery', { method: 'POST', body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'sync', allDescendants: true }], limit: 1 } }) });
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  if (meta.login === login && meta.enabled) set({ admin: ok });
+}
+
 /** Danh sách mọi tài khoản đã đồng bộ. Chỉ chạy được khi Firestore Rules cho phép tài khoản đang đăng nhập là admin. */
 export async function adminListUsers(): Promise<AdminUser[]> {
   if (!meta.enabled) throw new Error('Hãy đăng nhập tài khoản admin ở Cài đặt → Tài khoản đồng bộ');
@@ -591,7 +605,8 @@ export async function signInCloud(login: string, password: string, create: boole
   idToken = { v: r.idToken, exp: Date.now() + Number(r.expiresIn ?? 3600) * 1000 };
   await saveMeta();
   engine.setRemoteFileFetcher(fetchRemoteAttachment);
-  set({ phase: 'idle', message: undefined });
+  set({ phase: 'idle', message: undefined, admin: false });
+  void probeAdmin();
   await cloudSyncNow();
   // Đồng bộ tài khoản thay cho Google Drive (bản trên Drive vẫn giữ nguyên, không xóa).
   if (getDriveState().phase !== 'off' && (state.phase === 'idle' || state.phase === 'conflict')) await disconnectDrive().catch(() => undefined);
@@ -619,7 +634,7 @@ export async function signOutCloud() {
   idToken = null;
   pendingRemote = null;
   await saveMeta();
-  set({ phase: 'off', message: undefined, conflict: undefined });
+  set({ phase: 'off', message: undefined, conflict: undefined, admin: false });
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -648,6 +663,7 @@ export async function initCloud() {
   set({ phase: meta.enabled ? 'idle' : 'off' });
   if (meta.enabled) {
     engine.setRemoteFileFetcher(fetchRemoteAttachment);
+    void probeAdmin();
     void cloudSyncNow();
   }
 }
