@@ -1,10 +1,11 @@
 import { ArrowRight, ChevronRight } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { IconBubble } from '@/components/Icon';
 import { Field, Modal, Segmented, clsx } from '@/components/ui';
 import { useAccounts, useAction, useCategories } from '@/hooks/data';
 import { api } from '@/lib/api';
-import { formatAmountInput, nowTimeVN, parseAmountInput, todayVN, vnd } from '@/lib/format';
+import { nowTimeVN, todayVN, vnd } from '@/lib/format';
 import type { Account, Attachment, Category, Transaction } from '@/types';
 import { AttachmentPicker } from './Attachments';
 import type { TxFormOpen } from './TxFormProvider';
@@ -253,13 +254,21 @@ function AmountCard({
 }) {
   const tone = type === 'EXPENSE' ? 'expense' : type === 'INCOME' ? 'income' : 'primary';
   const ref = useRef<HTMLInputElement>(null);
-  const keep = (e: React.PointerEvent | React.MouseEvent) => e.preventDefault(); // giữ bàn phím không bị đóng khi bấm nút
-  const times = (k: number) => {
-    if (!amount) return;
-    const n = amount * k;
-    if (Number.isSafeInteger(n) && n <= 999_999_999_999) setAmount(n);
-    ref.current?.focus();
+  const [expr, setExpr] = useState(amount === null ? '' : String(amount));
+  const [synced, setSynced] = useState(amount);
+  const [pad, setPad] = useState(false);
+  // Số tiền bị đặt lại từ bên ngoài (Lưu & thêm tiếp, sửa giao dịch...) thì cập nhật biểu thức theo.
+  if (amount !== synced) {
+    setSynced(amount);
+    if (evalAmount(expr) !== amount) setExpr(amount === null ? '' : String(amount));
+  }
+  const apply = (next: string) => {
+    setExpr(next);
+    setAmount(evalAmount(next));
   };
+  const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+  const hasOp = /[+−×÷]/.test(expr);
+  const result = evalAmount(expr);
   const acc = accounts.find((a) => a.id === account);
   const label = type === 'INCOME' ? 'Nhận vào' : 'Chi từ';
   return (
@@ -274,33 +283,40 @@ function AmountCard({
         <input
           ref={ref}
           id="tx-amount"
-          className="num min-w-0 flex-1 bg-transparent text-[34px] font-bold leading-tight outline-none placeholder:text-muted/40"
+          className={clsx('num min-w-0 flex-1 bg-transparent font-bold leading-tight outline-none placeholder:text-muted/40', hasOp ? 'text-[24px]' : 'text-[34px]')}
           style={{ color: `rgb(var(--c-${tone}))` }}
-          inputMode="numeric"
+          inputMode={coarse ? 'none' : 'text'}
           autoComplete="off"
           autoFocus
           placeholder="0"
-          value={amount === null ? '' : formatAmountInput(String(amount))}
-          onChange={(e) => setAmount(parseAmountInput(e.target.value))}
+          value={formatExpr(expr)}
+          onFocus={() => setPad(true)}
+          onClick={() => setPad(true)}
+          onBlur={() => setPad(false)}
+          onChange={(e) => apply(normalizeExpr(e.target.value))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === '=') {
+              e.preventDefault();
+              if (result !== null) apply(String(result));
+            }
+          }}
         />
         <span className="text-xl font-semibold" style={{ color: `rgb(var(--c-${tone}))` }}>
           đ
         </span>
       </div>
-      <div className="mt-2 flex gap-1.5">
-        <button type="button" onPointerDown={keep} onMouseDown={keep} onClick={() => times(1000)} disabled={!amount} className="h-9 flex-1 rounded-xl bg-surface text-[15px] font-bold shadow-sm disabled:opacity-40" aria-label="Thêm 000">
-          ,000
+      {hasOp && (
+        <div className="num text-[15px] font-semibold" style={{ color: `rgb(var(--c-${tone}))` }}>
+          {result === null ? <span className="text-muted">Kết quả không hợp lệ</span> : <>= {vnd(result)}</>}
+        </div>
+      )}
+      {pad ? (
+        <CalcPad docked={!!coarse} tone={tone} expr={expr} apply={apply} onDone={() => { if (result !== null) apply(String(result)); ref.current?.blur(); setPad(false); }} />
+      ) : (
+        <button type="button" onClick={() => ref.current?.focus()} className="mt-1 text-[11px] text-muted underline-offset-2 hover:underline">
+          Chạm vào số tiền để mở bàn phím tính (+ − × ÷, 000)
         </button>
-        <button type="button" onPointerDown={keep} onMouseDown={keep} onClick={() => times(10)} disabled={!amount} className="h-9 w-14 rounded-xl bg-surface text-[15px] font-semibold shadow-sm disabled:opacity-40" aria-label="Thêm 0">
-          0
-        </button>
-        {amount !== null && (
-          <button type="button" onPointerDown={keep} onMouseDown={keep} onClick={() => { setAmount(null); ref.current?.focus(); }} className="h-9 rounded-xl px-3 text-[13px] text-muted">
-            Xóa
-          </button>
-        )}
-      </div>
-      <p className="mt-1 text-[11px] text-muted">Gõ 50 rồi bấm ,000 → 50.000 đ</p>
+      )}
 
       {showAccounts && (
         <div className="mt-3 border-t pt-2.5" style={{ borderColor: `rgb(var(--c-${tone}) / 0.2)` }}>
@@ -326,6 +342,109 @@ function AmountCard({
       )}
     </div>
   );
+}
+
+const OPS = '+−×÷';
+const MAX_AMOUNT = 999_999_999_999;
+
+/** Chuẩn hóa chuỗi gõ tay: bỏ dấu chấm/khoảng trắng, đổi * x / - thành × ÷ −, bỏ phép tính thừa. */
+function normalizeExpr(raw: string): string {
+  const s = raw
+    .replace(/[.\s,]/g, '')
+    .replace(/[*xX]/g, '×')
+    .replace(/[/:]/g, '÷')
+    .replace(/-/g, '−')
+    .replace(/[^\d+−×÷]/g, '')
+    .replace(/[+−×÷]+(?=[+−×÷])/g, '')
+    .replace(/^[+−×÷]+/, '');
+  return s.replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, '').slice(0, 12));
+}
+
+/** "50000+20000" -> "50.000 + 20.000" */
+function formatExpr(expr: string): string {
+  return expr.replace(/\d+/g, (d) => d.replace(/\B(?=(\d{3})+(?!\d))/g, '.')).replace(/([+−×÷])/g, ' $1 ').trimEnd();
+}
+
+/** Tính biểu thức (nhân chia trước, cộng trừ sau), làm tròn đến đồng. Không hợp lệ hoặc ≤ 0 thì trả null. */
+export function evalAmount(expr: string): number | null {
+  const tokens = expr.match(/\d+|[+−×÷]/g);
+  if (!tokens) return null;
+  if (OPS.includes(tokens[tokens.length - 1])) tokens.pop();
+  if (!tokens.length) return null;
+  const terms: number[] = [Number(tokens[0])];
+  const signs: string[] = [];
+  for (let i = 1; i < tokens.length; i += 2) {
+    const op = tokens[i];
+    const n = Number(tokens[i + 1]);
+    if (op === '×') terms[terms.length - 1] *= n;
+    else if (op === '÷') {
+      if (n === 0) return null;
+      terms[terms.length - 1] /= n;
+    } else {
+      signs.push(op);
+      terms.push(n);
+    }
+  }
+  let total = terms[0];
+  signs.forEach((op, i) => (total = op === '+' ? total + terms[i + 1] : total - terms[i + 1]));
+  const r = Math.round(total);
+  return Number.isFinite(r) && r > 0 && r <= MAX_AMOUNT ? r : null;
+}
+
+/** Bàn phím tính tiền: số, 000, + − × ÷, xóa, =. Trên điện thoại nằm dưới đáy màn hình như bàn phím; bấm không làm mất con trỏ ở ô số tiền. */
+function CalcPad({ tone, expr, apply, onDone, docked }: { tone: string; expr: string; apply: (v: string) => void; onDone: () => void; docked: boolean }) {
+  const keep = (e: React.PointerEvent | React.MouseEvent) => e.preventDefault();
+  const last = expr.match(/\d+$/)?.[0] ?? '';
+  const press = (k: string) => {
+    if (/^\d$/.test(k)) {
+      if (last.length >= 12) return;
+      apply(last === '0' ? expr.slice(0, -1) + k : expr + k);
+    } else if (k === '000') {
+      if (last && last !== '0' && last.length <= 9) apply(expr + '000');
+    } else if (OPS.includes(k)) {
+      if (!expr) return;
+      apply(OPS.includes(expr.slice(-1)) ? expr.slice(0, -1) + k : expr + k);
+    } else if (k === '⌫') apply(expr.slice(0, -1));
+    else if (k === 'AC') apply('');
+    else if (k === '=') {
+      const r = evalAmount(expr);
+      if (r !== null) apply(String(r));
+    }
+  };
+  const keys = ['AC', '÷', '×', '⌫', '7', '8', '9', '−', '4', '5', '6', '+', '1', '2', '3', 'Xong', '0', '000', '='];
+  const label: Record<string, string> = { AC: 'Xóa hết', '⌫': 'Xóa lùi', '÷': 'Chia', '×': 'Nhân', '−': 'Trừ', '+': 'Cộng', '=': 'Bằng', '000': 'Thêm 000' };
+  const pad = (
+    <div
+      className={clsx('grid grid-cols-4', docked ? 'safe-bottom fixed inset-x-0 bottom-0 z-[60] gap-px border-t border-line bg-line shadow-pop' : 'mt-2 gap-1.5')}
+      onPointerDown={keep}
+      onMouseDown={keep}
+      role="group"
+      aria-label="Bàn phím tính tiền"
+    >
+      {keys.map((k) => {
+        if (k === 'Xong')
+          return (
+            <button key={k} type="button" onClick={onDone} className={clsx('row-span-2 text-[18px] font-bold text-white transition active:opacity-80', !docked && 'rounded-xl shadow-sm')} style={{ background: `rgb(var(--c-${tone}))` }}>
+              Xong
+            </button>
+          );
+        const op = OPS.includes(k) || k === '=' || k === 'AC' || k === '⌫';
+        return (
+          <button
+            key={k}
+            type="button"
+            aria-label={label[k] ?? k}
+            onClick={() => press(k)}
+            className={clsx('num font-semibold transition active:opacity-60', docked ? 'h-[52px] text-[22px]' : 'h-11 rounded-xl text-[18px] shadow-sm', op ? 'bg-cream text-ink' : 'bg-surface text-ink')}
+            style={op && k !== 'AC' && k !== '⌫' ? { color: `rgb(var(--c-${tone}))` } : undefined}
+          >
+            {k}
+          </button>
+        );
+      })}
+    </div>
+  );
+  return docked ? createPortal(pad, document.body) : pad;
 }
 
 /** Lưới danh mục 4 cột; chọn danh mục có mục con thì bảng mục con hiện ngay dưới hàng đó để chọn tiếp. */
