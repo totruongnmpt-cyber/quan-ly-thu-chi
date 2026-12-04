@@ -193,6 +193,40 @@ export function addSuggestedCategories(db: DB, userId: number): number {
 
 export function seedDefaultCategories(db: DB, userId: number) {
   addSuggestedCategories(db, userId);
+  setSetting(db, userId, 'cat_seed_v', String(CAT_SEED_V));
+}
+
+/** Phiên bản bộ danh mục gợi ý. Tăng khi thêm danh mục con mới cho người đang dùng. */
+const CAT_SEED_V = 2;
+const NEW_CHILDREN: Record<number, { type: string; parent: string; children: string[] }[]> = {
+  2: [{ type: 'EXPENSE', parent: 'Ăn uống', children: ['Nhà hàng', 'Sinh nhật', 'Liên hoan'] }],
+};
+
+/**
+ * Người đang dùng: chỉ thêm các danh mục con mới của phiên bản sau (một lần), dưới danh mục cha sẵn có.
+ * Không thêm lại danh mục người dùng đã xóa từ trước, không sửa danh mục cũ. Trả về số danh mục đã thêm.
+ */
+export function upgradeSuggestedCategories(db: DB, userId: number): number {
+  const cur = Number(getSetting(db, userId, 'cat_seed_v') ?? 1);
+  if (cur >= CAT_SEED_V) return 0;
+  const now = nowISO();
+  let added = 0;
+  for (let v = cur + 1; v <= CAT_SEED_V; v++) {
+    for (const g of NEW_CHILDREN[v] ?? []) {
+      const parent = db.prepare('SELECT id, color FROM categories WHERE user_id=? AND type=? AND name=? AND parent_id IS NULL LIMIT 1').get(userId, g.type, g.parent) as { id: number; color: string } | undefined;
+      if (!parent) continue;
+      const seed = [...DEFAULT_INCOME, ...DEFAULT_EXPENSE].find((c) => c.name === g.parent);
+      const max = (db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories WHERE parent_id=?').get(parent.id) as { m: number }).m;
+      g.children.forEach((name, i) => {
+        if (db.prepare('SELECT 1 FROM categories WHERE user_id=? AND type=? AND name=? AND parent_id=?').get(userId, g.type, name, parent.id)) return;
+        const icon = seed?.children?.find((c) => c.name === name)?.icon ?? 'circle';
+        db.prepare('INSERT INTO categories (user_id, name, type, parent_id, icon, color, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)').run(userId, name, g.type, parent.id, icon, parent.color, max + 1 + i, now, now);
+        added++;
+      });
+    }
+  }
+  setSetting(db, userId, 'cat_seed_v', String(CAT_SEED_V));
+  return added;
 }
 
 export function setupApp(db: DB, input: SetupInput): { userId: number; token: string } {

@@ -129,7 +129,8 @@ export function defaultOpeningDate() {
  */
 export function adjustBalance(ctx: Ctx, id: number, input: { actual_balance?: unknown; date?: unknown; note?: unknown }, create: (ctx: Ctx, tx: unknown) => unknown) {
   const acc = getAccount(ctx, id);
-  const actual = Number(input.actual_balance);
+  // Ô trống/null không được hiểu thành 0 (sẽ ghi một khoản chi bằng toàn bộ số dư).
+  const actual = typeof input.actual_balance === 'number' ? input.actual_balance : NaN;
   if (!Number.isInteger(actual) || Math.abs(actual) > MAX_AMOUNT) throw badRequest('Số dư thực tế phải là số nguyên đồng');
   const diff = actual - acc.balance;
   if (diff === 0) throw badRequest('Số dư thực tế bằng số dư trong app, không cần điều chỉnh');

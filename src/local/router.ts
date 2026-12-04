@@ -408,6 +408,7 @@ export async function housekeeping() {
     const p = db().prepare('SELECT id FROM profiles LIMIT 1').get() as { id: number } | undefined;
     if (p) {
       await attachments.cleanupOrphanAttachments({ db: db(), userId: p.id, files: engine.browserFiles });
+      db().transaction(() => auth.upgradeSuggestedCategories(db(), p.id))();
       await engine.autoSnapshotIfNeeded();
       await engine.persist();
     }

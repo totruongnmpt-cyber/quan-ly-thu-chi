@@ -254,6 +254,9 @@ describe('Tính năng bổ sung: danh mục gợi ý, điều chỉnh số dư, 
     await env.api.post(`/accounts/${cashId}/adjust`, { actual_balance: 900_000, date: '2026-11-11' });
     expect(await balance(cashId)).toBe(900_000);
     expect((await env.api.post(`/accounts/${cashId}/adjust`, { actual_balance: 900_000 })).status).toBe(400);
+    // Ô trống hoặc chữ không được hiểu là 0đ
+    for (const bad of [null, '', 'abc', 900_000.5]) expect((await env.api.post(`/accounts/${cashId}/adjust`, { actual_balance: bad })).status).toBe(400);
+    expect(await balance(cashId)).toBe(900_000);
   });
 
   it('tài chính hiện tại = tổng có − tổng nợ', async () => {

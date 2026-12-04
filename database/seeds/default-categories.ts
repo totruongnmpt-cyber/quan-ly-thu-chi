@@ -26,7 +26,8 @@ export const DEFAULT_EXPENSE: SeedCategory[] = [
     name: 'Ăn uống', icon: 'utensils', color: '#C96F75',
     children: [
       { name: 'Ăn sáng', icon: 'croissant' }, { name: 'Ăn trưa', icon: 'soup' }, { name: 'Ăn tối', icon: 'salad' },
-      { name: 'Ăn tiệm, liên hoan', icon: 'cake' }, { name: 'Đi chợ, siêu thị', icon: 'shopping-cart' },
+      { name: 'Nhà hàng', icon: 'utensils-crossed' }, { name: 'Sinh nhật', icon: 'cake' }, { name: 'Liên hoan', icon: 'party-popper' },
+      { name: 'Đi chợ, siêu thị', icon: 'shopping-cart' },
     ],
   },
   {
