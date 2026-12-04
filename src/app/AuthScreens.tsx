@@ -97,7 +97,7 @@ export function SetupScreen() {
     <Shell>
       <form onSubmit={submit} className="space-y-4">
         <div>
-          <h2 className="font-serif text-xl text-deep dark:text-ink">Chào mừng bạn đến quán!</h2>
+          <h2 className="font-serif text-xl text-deep dark:text-ink">Quản gia tài chính 3112082301</h2>
           <p className="text-sm text-muted">Thiết lập một lần để bắt đầu ghi chép.</p>
         </div>
         {cloudConfigured() && !accountNote && (
