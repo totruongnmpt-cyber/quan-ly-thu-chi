@@ -89,3 +89,10 @@ Chạy e2e cần Chromium của Playwright (`npx playwright install chromium`) h
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
 Thiết kế và tên gọi là của riêng dự án, không dùng logo hay nhận diện thương hiệu của bên thứ ba.
+
+## Cập nhật bản web (Netlify tự build)
+
+Mã nguồn ở GitHub, Netlify tự build mỗi khi có thay đổi:
+- Pull request → Netlify tạo link xem thử `deploy-preview-<số>--thaota.netlify.app`, không ảnh hưởng site chính.
+- Merge vào `main` → site chính thaota.netlify.app cập nhật.
+- Khi thử trên link xem thử, dùng tài khoản thử, không đăng nhập tài khoản thật.
