@@ -8,7 +8,7 @@ import { useSession } from './session';
 import { CloudLoginForm } from '@/features/sync/Sync';
 import { cloudConfigured, cloudSyncNow } from '@/local/cloud';
 import type { AuthStatus } from './session';
-import { APP_NAME, APP_TAGLINE, THEMES } from './themes';
+import { APP_NAME, APP_TAGLINE, THEMES, nextQuote } from './themes';
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -148,7 +148,10 @@ export function LoginScreen({ locked, name }: { locked?: boolean; name?: string 
   const [err, setErr] = useState<string | null>(null);
   const m = useMutation({
     mutationFn: () => api.post('/auth/login', { password: pw }),
-    onSuccess: () => refresh(),
+    onSuccess: () => {
+      nextQuote(); // mỗi lần đăng nhập một câu danh ngôn mới
+      return refresh();
+    },
     onError: (e: Error) => {
       setErr(e.message);
       setPw('');
