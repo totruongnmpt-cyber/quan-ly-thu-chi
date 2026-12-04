@@ -1,0 +1,397 @@
+@import '@fontsource/be-vietnam-pro/300.css';
+@import '@fontsource/be-vietnam-pro/400.css';
+@import '@fontsource/be-vietnam-pro/500.css';
+@import '@fontsource/be-vietnam-pro/600.css';
+@import '@fontsource/be-vietnam-pro/700.css';
+@import '@fontsource/dancing-script/700.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design tokens MY MONEY CAFÉ (phần C2). Giá trị dạng "R G B" để Tailwind hỗ trợ độ trong suốt.
+ * Đổi chủ đề màu = đổi bộ biến ở [data-theme]. Không hard-code màu trong component.
+ */
+:root {
+  /* Mặc định "Thảo" (v1.7): xanh lục bảo + vàng kim, nền trắng ánh xanh (theo ảnh mẫu người dùng chọn) */
+  --c-primary: 14 122 80; /* Lục bảo #0E7A50 */
+  --c-deep: 8 84 56; /* Lục bảo đậm #085438 */
+  --c-cream: 245 249 246; /* Nền #F5F9F6 */
+  --c-latte: 232 242 236; /* Nền phụ #E8F2EC */
+  --c-coffee: 84 100 92;
+  --c-rose: 244 172 170;
+  --c-gold: 212 168 75; /* Vàng kim #D4A84B */
+  --c-surface: 255 255 255;
+  --c-income: 20 140 84; /* Thu #148C54 */
+  --c-expense: 222 64 88; /* Chi #DE4058 */
+  --c-warning: 232 150 40;
+  --c-muted: 108 122 115;
+  --c-ink: 20 36 29;
+  --c-line: 226 236 230;
+  --theme-pattern: none;
+  color-scheme: light;
+}
+
+/* Bảng màu cũ trước v1.5, giữ lại để ai thích vẫn chọn được */
+[data-theme='thao-classic'] {
+  --c-primary: 92 122 74;
+  --c-deep: 46 40 35;
+  --c-cream: 250 245 236;
+  --c-latte: 236 222 200;
+  --c-coffee: 138 98 67;
+  --c-rose: 232 184 170;
+  --c-gold: 205 168 108;
+  --c-income: 61 140 92;
+  --c-expense: 201 104 106;
+  --c-warning: 217 154 53;
+  --c-muted: 118 110 102;
+  --c-ink: 43 37 33;
+  --c-line: 236 226 211;
+  --theme-pattern: none;
+}
+/* Hồng phấn & vàng champagne */
+[data-theme='blush'] {
+  --c-primary: 212 104 128; /* #D46880 */
+  --c-deep: 92 44 62;
+  --c-cream: 253 249 248;
+  --c-latte: 249 236 236;
+  --c-coffee: 140 100 92;
+  --c-rose: 246 190 196;
+  --c-gold: 206 166 98;
+  --c-income: 34 150 112;
+  --c-expense: 222 84 98;
+  --c-ink: 48 34 40;
+  --c-muted: 124 110 116;
+  --c-line: 242 228 230;
+}
+/* Xanh biển & trắng (sáng, tối giản) */
+[data-theme='ocean'] {
+  --c-primary: 34 128 196; /* #2280C4 */
+  --c-deep: 20 52 84;
+  --c-cream: 248 251 253;
+  --c-latte: 232 242 249;
+  --c-coffee: 90 104 120;
+  --c-rose: 246 178 160;
+  --c-gold: 230 176 80;
+  --c-ink: 24 36 48;
+  --c-muted: 104 116 128;
+  --c-line: 226 234 242;
+}
+
+[data-theme='forest'] {
+  --c-primary: 36 91 69;
+  --c-deep: 24 63 50;
+  --c-rose: 221 166 165;
+  --c-coffee: 121 85 72;
+}
+[data-theme='coffeehouse'] {
+  /* Quán cà phê: xanh tạp dề + kem sữa + nâu gỗ (không logo, không tên thương hiệu) */
+  --c-primary: 0 104 68;
+  --c-deep: 22 56 44;
+  --c-cream: 247 241 231;
+  --c-latte: 238 228 211;
+  --c-coffee: 110 70 40;
+  --c-gold: 205 165 95;
+  --c-rose: 214 182 160;
+  --c-expense: 150 78 46;
+  --c-income: 20 120 76;
+  --c-ink: 36 30 24;
+  --c-muted: 120 108 96;
+  --c-line: 233 223 205;
+  --theme-pattern: none;
+}
+[data-theme='women83'] {
+  /* 8/3: xanh lá + hồng phấn */
+  --c-primary: 18 110 72;
+  --c-deep: 8 78 50;
+  --c-cream: 255 246 248;
+  --c-latte: 252 229 236;
+  --c-rose: 244 143 177;
+  --c-gold: 214 160 75;
+  --c-expense: 216 60 100;
+  --c-line: 246 226 232;
+  --theme-pattern: none;
+}
+[data-theme='r304'] {
+  /* 30/4: đỏ cờ + vàng sao */
+  --c-primary: 200 16 46;
+  --c-deep: 130 10 26;
+  --c-cream: 255 248 240;
+  --c-latte: 253 233 216;
+  --c-gold: 240 180 40;
+  --c-rose: 245 170 150;
+  --c-income: 20 130 80;
+  --c-expense: 214 64 50;
+  --c-line: 247 226 208;
+  --theme-pattern: none;
+}
+[data-theme='tet'] {
+  --c-primary: 206 24 42;
+  --c-deep: 126 10 22;
+  --c-cream: 255 243 236;
+  --c-latte: 253 226 214;
+  --c-coffee: 154 90 27;
+  --c-gold: 229 168 35;
+  --c-rose: 245 163 181;
+  --c-line: 245 222 200;
+  --c-income: 46 125 80;
+  --c-expense: 214 74 50;
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27140%27 height=%27140%27 viewBox=%270 0 140 140%27%3E%3Cg opacity=%27.14%27%3E%3Cg fill=%27%23F2B705%27 transform=%27translate%2830 34%29%27%3E%3Ccircle cx=%270%27 cy=%27-8%27 r=%276%27/%3E%3Ccircle cx=%277.6%27 cy=%27-2.5%27 r=%276%27/%3E%3Ccircle cx=%274.7%27 cy=%276.5%27 r=%276%27/%3E%3Ccircle cx=%27-4.7%27 cy=%276.5%27 r=%276%27/%3E%3Ccircle cx=%27-7.6%27 cy=%27-2.5%27 r=%276%27/%3E%3Ccircle r=%273%27 fill=%27%23C41E3A%27/%3E%3C/g%3E%3Cg fill=%27%23F29BB0%27 transform=%27translate%28100 98%29%27%3E%3Ccircle cx=%270%27 cy=%27-7%27 r=%275%27/%3E%3Ccircle cx=%276.6%27 cy=%27-2.2%27 r=%275%27/%3E%3Ccircle cx=%274.1%27 cy=%275.7%27 r=%275%27/%3E%3Ccircle cx=%27-4.1%27 cy=%275.7%27 r=%275%27/%3E%3Ccircle cx=%27-6.6%27 cy=%27-2.2%27 r=%275%27/%3E%3Ccircle r=%272.5%27 fill=%27%23C41E3A%27/%3E%3C/g%3E%3Cpath d=%27M10 130 Q40 100 60 104 T120 60%27 stroke=%27%237A4A2A%27 stroke-width=%272%27 fill=%27none%27/%3E%3C/g%3E%3C/svg%3E");
+}
+[data-theme='noel'] {
+  --c-primary: 31 111 74;
+  --c-deep: 15 59 46;
+  --c-cream: 251 248 243;
+  --c-latte: 241 228 211;
+  --c-coffee: 140 74 50;
+  --c-gold: 212 175 55;
+  --c-rose: 224 122 122;
+  --c-line: 233 224 210;
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27120%27 height=%27120%27 viewBox=%270 0 120 120%27%3E%3Cg stroke=%27%231F6F4A%27 stroke-width=%271.6%27 stroke-linecap=%27round%27 opacity=%27.13%27%3E%3Cg transform=%27translate%2828 30%29%27%3E%3Cpath d=%27M0-10V10M-8.7-5 8.7 5M-8.7 5 8.7-5%27/%3E%3C/g%3E%3Cg transform=%27translate%2888 84%29 scale%28.7%29%27%3E%3Cpath d=%27M0-10V10M-8.7-5 8.7 5M-8.7 5 8.7-5%27/%3E%3C/g%3E%3C/g%3E%3Cg fill=%27%23D94A4A%27 opacity=%27.14%27%3E%3Cpath d=%27M86 22l2.4 5 5.4.6-4 3.7 1.1 5.3-4.9-2.7-4.8 2.7 1-5.3-4-3.7 5.4-.6z%27/%3E%3Ccircle cx=%2730%27 cy=%2792%27 r=%273%27/%3E%3C/g%3E%3C/svg%3E");
+}
+[data-theme='rose'] {
+  --c-primary: 176 98 108;
+  --c-deep: 110 55 66;
+  --c-rose: 232 186 176;
+}
+[data-theme='mocha'] {
+  --c-primary: 121 85 72;
+  --c-deep: 78 52 46;
+  --c-rose: 221 166 165;
+}
+[data-theme='matcha'] {
+  --c-primary: 98 128 72;
+  --c-deep: 58 82 44;
+  --c-rose: 214 176 160;
+}
+[data-theme='caramel'] {
+  --c-primary: 168 112 52;
+  --c-deep: 104 66 30;
+  --c-rose: 226 176 160;
+}
+[data-theme='lavender'] {
+  --c-primary: 112 96 150;
+  --c-deep: 70 58 104;
+  --c-rose: 222 176 200;
+}
+
+[data-dark='true'] {
+  --c-cream: 24 22 20;
+  --c-latte: 48 42 37;
+  --c-surface: 34 31 28;
+  --c-ink: 240 233 222;
+  --c-line: 58 52 46;
+  --c-muted: 165 158 150;
+  --c-coffee: 196 160 140;
+  --c-deep: 16 34 28;
+  --theme-pattern: none;
+  color-scheme: dark;
+}
+
+body {
+  background-image: var(--theme-pattern, none);
+  background-attachment: fixed;
+}
+html,
+body {
+  overscroll-behavior-y: none;
+  touch-action: manipulation;
+  background-color: rgb(var(--c-cream));
+  color: rgb(var(--c-ink));
+  font-family: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Chế độ ẩn số tiền (riêng tư khi dùng nơi công cộng) */
+.hide-amounts .money {
+  filter: blur(7px);
+  user-select: none;
+}
+
+@layer components {
+  .card {
+    @apply min-w-0 rounded-card bg-surface shadow-card border border-line/70;
+  }
+  /* Ô bóng nổi (icon lối tắt, ô chỉ số) */
+  .glossy {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7), inset 0 -2px 6px rgb(0 0 0 / 0.04), 0 6px 14px -6px var(--glow, rgb(0 0 0 / 0.18));
+  }
+  .btn {
+    @apply active:scale-[0.97] inline-flex items-center justify-center gap-2 rounded-full px-4 h-10 text-sm font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none select-none;
+  }
+  .btn-primary {
+    @apply btn bg-primary text-white hover:brightness-95 shadow-sm;
+  }
+  .btn-ghost {
+    @apply btn text-ink hover:bg-latte/60;
+  }
+  .btn-outline {
+    @apply btn border border-line bg-surface text-ink hover:bg-latte/40;
+  }
+  .btn-danger {
+    @apply btn bg-expense text-white hover:brightness-95;
+  }
+  .btn-sm {
+    @apply h-8 px-3 text-xs rounded-full;
+  }
+  .input {
+    @apply w-full h-11 rounded-2xl border border-line bg-surface px-3 text-[15px] outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15 placeholder:text-muted/70;
+  }
+  .label {
+    @apply block text-xs font-medium text-coffee mb-1.5;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 h-8 text-xs font-medium text-ink transition hover:border-primary/50;
+  }
+  .chip-active {
+    @apply border-primary bg-primary text-white hover:border-primary;
+  }
+  .page-title {
+    @apply text-2xl font-bold tracking-tight text-deep dark:text-ink;
+  }
+  .section-title {
+    @apply text-[15px] font-semibold text-deep dark:text-ink;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.animate-sheet {
+  animation: sheet-up 180ms ease-out;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.animate-fade {
+  animation: fade-in 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet,
+  .animate-fade {
+    animation: none;
+  }
+}
+
+/* Recharts tooltip */
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+  border-color: rgb(var(--c-line)) !important;
+  background: rgb(var(--c-surface)) !important;
+}
+
+@media print {
+  aside,
+  nav,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+  .card {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}
+
+/* ---------- Cảm giác ứng dụng (không giống trang web) ---------- */
+button,
+a,
+nav,
+header,
+[role='tab'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+img {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-page {
+  animation: page-in 160ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-page {
+    animation: none;
+  }
+}
+/* iPhone tự phóng to khi ô nhập nhỏ hơn 16px: giữ 16px trên điện thoại */
+@media (max-width: 1023px) {
+  .input {
+    font-size: 16px;
+  }
+}
+
+/* Hiệu ứng rơi (tuyết / hoa mai) */
+.falling-item {
+  position: absolute;
+  top: -24px;
+  animation-name: fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes fall {
+  0% { transform: translate3d(0, -5vh, 0) rotate(0deg); }
+  50% { transform: translate3d(18px, 50vh, 0) rotate(160deg); }
+  100% { transform: translate3d(-10px, 110vh, 0) rotate(320deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .falling-decor { display: none; }
+}
+/* Tết: thanh tiêu đề và thanh điều hướng mang sắc đỏ, viền vàng */
+[data-theme='tet'] header.safe-top { background: linear-gradient(90deg, rgb(206 24 42 / 0.96), rgb(160 14 30 / 0.96)); border-color: rgb(246 196 69 / 0.6); color: #fff; }
+[data-theme='tet'] header.safe-top :is(h1, span, button, a, svg) { color: #fff; }
+[data-theme='noel'] header.safe-top { box-shadow: inset 0 -3px 0 0 rgb(211 47 47 / 0.85); }
+[data-theme='coffeehouse'] header.safe-top { background: linear-gradient(90deg, rgb(0 98 64 / 0.97), rgb(22 56 44 / 0.97)); border-color: rgb(22 56 44); }
+[data-theme='r304'] header.safe-top { background: linear-gradient(90deg, rgb(200 16 46 / 0.96), rgb(150 12 30 / 0.96)); border-color: rgb(240 180 40 / 0.6); color: #fff; }
+[data-theme='r304'] header.safe-top :is(h1, span, button, a, svg) { color: #fff; }
+[data-theme='women83'] header.safe-top { box-shadow: inset 0 -3px 0 0 rgb(18 110 72 / 0.9); }
+/* Icon lối tắt đồng một tông cho chủ đề quán cà phê và 8/3 (giống ảnh mẫu) */
+[data-theme='coffeehouse'] .sc-ico { background: linear-gradient(160deg, #fff 0%, #E3EEE4 55%, #CFE2D3 100%) !important; color: #0B5A3B !important; --glow: rgb(0 104 68 / 0.35) !important; }
+[data-theme='women83'] .sc-ico { background: linear-gradient(160deg, #fff 0%, #EAF4EC 100%) !important; color: #1F7A4D !important; border-radius: 9999px !important; --glow: rgb(18 110 72 / 0.25) !important; }
+[data-theme='coffeehouse'] header.safe-top :is(h1, span, button, a, svg) { color: #F4F1EA; }
+@media print { .falling-decor { display: none; } }

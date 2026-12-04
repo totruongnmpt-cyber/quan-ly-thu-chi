@@ -1,0 +1,210 @@
+import { devices, expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+// Kiểm thử đăng nhập tài khoản dùng chung (Firebase giả lập, không gọi Google thật):
+// máy tính đẩy dữ liệu lên, điện thoại mới đăng nhập lấy về, máy có sẵn dữ liệu riêng thì được hỏi và không mất gì.
+const PASSWORD = 'cafe123456';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const ROOT = 'projects/demo/databases/(default)/documents';
+
+class FakeFirebase {
+  users = new Map<string, { uid: string; password: string }>();
+  docs = new Map<string, { fields: Record<string, unknown>; updateTime: string }>();
+  n = 0;
+  stamp = () => new Date(Date.now() + ++this.n).toISOString();
+  head = (uid: string) => this.docs.get(`${ROOT}/users/${uid}/sync/head`);
+}
+
+async function wire(ctx: BrowserContext, fb: FakeFirebase) {
+  await ctx.addInitScript(() => {
+    (window as unknown as { __MMC_FIREBASE__: unknown }).__MMC_FIREBASE__ = { apiKey: 'test-key', projectId: 'demo' };
+  });
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+  const reply = (status: number, body: unknown) => ({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const tokenOf = (uid: string) => 'tok-' + uid;
+  await ctx.route('https://identitytoolkit.googleapis.com/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const b = req.postDataJSON() as { email: string; password: string };
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith('accounts:signUp')) {
+      if (fb.users.has(b.email)) return route.fulfill(reply(400, { error: { message: 'EMAIL_EXISTS' } }));
+      fb.users.set(b.email, { uid: 'u' + (fb.users.size + 1), password: b.password });
+    } else if (path.endsWith('accounts:signInWithPassword')) {
+      const u = fb.users.get(b.email);
+      if (!u || u.password !== b.password) return route.fulfill(reply(400, { error: { message: 'INVALID_LOGIN_CREDENTIALS' } }));
+    } else return route.fulfill(reply(400, { error: { message: 'UNEXPECTED' } }));
+    const u = fb.users.get(b.email)!;
+    return route.fulfill(reply(200, { idToken: tokenOf(u.uid), refreshToken: 'rt-' + u.uid, localId: u.uid, email: b.email, expiresIn: '3600' }));
+  });
+  await ctx.route('https://securetoken.googleapis.com/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const uid = new URLSearchParams(req.postData() ?? '').get('refresh_token')!.slice(3);
+    return route.fulfill(reply(200, { id_token: tokenOf(uid), refresh_token: 'rt-' + uid, expires_in: '3600', user_id: uid }));
+  });
+  await ctx.route('https://firestore.googleapis.com/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const uid = (req.headers()['authorization'] ?? '').replace('Bearer tok-', '');
+    const own = (name: string) => name.startsWith(`${ROOT}/users/${uid}/`);
+    const path = decodeURIComponent(new URL(req.url()).pathname).replace(/^\/v1\//, '');
+    if (req.method() === 'GET') {
+      if (!own(path)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
+      const d = fb.docs.get(path);
+      return route.fulfill(d ? reply(200, { name: path, fields: d.fields, updateTime: d.updateTime }) : reply(404, { error: { status: 'NOT_FOUND' } }));
+    }
+    if (path === `${ROOT}:batchGet`) {
+      const { documents } = req.postDataJSON() as { documents: string[] };
+      if (!documents.every(own)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
+      return route.fulfill(reply(200, documents.map((n) => (fb.docs.has(n) ? { found: { name: n, ...fb.docs.get(n) } } : { missing: n }))));
+    }
+    if (path === `${ROOT}:commit`) {
+      const { writes } = req.postDataJSON() as { writes: { update?: { name: string; fields: Record<string, unknown> }; delete?: string; currentDocument?: { exists?: boolean; updateTime?: string } }[] };
+      for (const w of writes) {
+        const name = w.update?.name ?? w.delete!;
+        if (!own(name)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
+        const cur = fb.docs.get(name);
+        if (w.currentDocument?.exists === false && cur) return route.fulfill(reply(409, { error: { status: 'ALREADY_EXISTS' } }));
+        if (w.currentDocument?.updateTime && cur?.updateTime !== w.currentDocument.updateTime) return route.fulfill(reply(400, { error: { status: 'FAILED_PRECONDITION' } }));
+      }
+      for (const w of writes) {
+        if (w.update) fb.docs.set(w.update.name, { fields: w.update.fields, updateTime: fb.stamp() });
+        else fb.docs.delete(w.delete!);
+      }
+      return route.fulfill(reply(200, { writeResults: [] }));
+    }
+    return route.fulfill(reply(400, { error: { message: 'unexpected ' + path } }));
+  });
+}
+
+async function setup(page: Page, name: string) {
+  await page.goto('/');
+  await page.getByPlaceholder('Ví dụ: Thảo').fill(name);
+  const pw = page.locator('input[type=password]');
+  await pw.nth(0).fill(PASSWORD);
+  await pw.nth(1).fill(PASSWORD);
+  await page.locator('input[inputmode=numeric]').fill('2000000');
+  await page.getByRole('button', { name: 'Bắt đầu' }).click();
+  await expect(page.getByText('Tổng tài sản tiền hiện tại')).toBeVisible();
+}
+
+async function addExpense(page: Page, title: string, amount: string, photo = false) {
+  await page.goto('/');
+  await expect(page.getByText('Tổng tài sản tiền hiện tại')).toBeVisible();
+  const mobile = await page.getByRole('button', { name: 'Ghi chép nhanh' }).isVisible();
+  if (mobile) {
+    await page.getByRole('button', { name: 'Ghi chép nhanh' }).click();
+    await page.getByRole('button', { name: 'Khoản chi' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Ghi chép' }).first().click();
+  }
+  await page.locator('#tx-amount').fill(amount);
+  await page.getByRole('dialog').getByRole('button', { name: 'Cà phê & đồ uống', exact: true }).last().click();
+  await page.getByPlaceholder('Ví dụ: Latte sáng').fill(title);
+  if (photo) {
+    await page.locator('input[type=file][multiple]').setInputFiles({ name: 'bien-lai.png', mimeType: 'image/png', buffer: PNG });
+    await expect(page.getByRole('dialog').locator('img[alt="bien-lai.png"]')).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Lưu', exact: true }).click();
+  await expect(page.getByText('Đã lưu giao dịch')).toBeVisible();
+}
+
+async function loginInSettings(page: Page, create: boolean) {
+  await page.goto('/settings?tab=data');
+  if (create) await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
+  await page.getByPlaceholder('ví dụ: thao').fill('thao');
+  await page.locator('input[autocomplete=new-password], input[autocomplete=current-password]').nth(0).fill(PASSWORD);
+  if (create) await page.locator('input[autocomplete=new-password]').nth(1).fill(PASSWORD);
+  await page.getByRole('button', { name: create ? 'Tạo tài khoản và đồng bộ' : 'Đăng nhập và đồng bộ' }).click();
+}
+
+const seeTx = (page: Page, title: string) => page.getByText(title).filter({ visible: true }).first();
+
+test('tài khoản dùng chung: không mất dữ liệu khi nối tài khoản, máy mới đăng nhập lấy dữ liệu, có xung đột thì hỏi', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Chạy một lần là đủ');
+  test.setTimeout(150_000);
+  const fb = new FakeFirebase();
+  const pcCtx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  const phoneCtx = await browser.newContext({ ...devices['Pixel 7'] });
+  const otherCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  for (const c of [pcCtx, phoneCtx, otherCtx]) await wire(c, fb);
+  const pc = await pcCtx.newPage();
+  const phone = await phoneCtx.newPage();
+  const other = await otherCtx.newPage();
+  const errors: string[] = [];
+  for (const p of [pc, phone, other]) p.on('pageerror', (e) => errors.push(e.message));
+
+  // 1. Máy tính đang có dữ liệu -> tạo tài khoản: tự sao lưu trước, đẩy dữ liệu + ảnh lên
+  await setup(pc, 'Thảo');
+  await addExpense(pc, 'Cà phê máy tính', '45000', true);
+  await loginInSettings(pc, true);
+  await expect(pc.getByText('Đang dùng tài khoản')).toBeVisible();
+  await expect(pc.getByText('đã đồng bộ', { exact: true })).toBeVisible();
+  expect(fb.head('u1')).toBeTruthy();
+  expect([...fb.docs.keys()].some((k) => k.includes('/files/'))).toBe(true);
+  await expect(pc.getByText('Trước khi nối tài khoản').first()).toBeVisible();
+
+  // 2. Điện thoại mới: "Đã có tài khoản?" -> đăng nhập -> nhận dữ liệu, tự mở khóa bằng cùng mật khẩu, xem được ảnh
+  await phone.goto('/');
+  await phone.getByRole('button', { name: 'Đã có tài khoản? Đăng nhập' }).click();
+  await phone.getByPlaceholder('ví dụ: thao').fill('thao');
+  await phone.locator('input[type=password]').fill(PASSWORD);
+  await phone.getByRole('button', { name: 'Đăng nhập và đồng bộ' }).click();
+  await expect(phone.getByText('Tổng tài sản tiền hiện tại')).toBeVisible();
+  await phone.goto('/transactions');
+  await seeTx(phone, 'Cà phê máy tính').click();
+  await expect(phone.locator('img[alt="bien-lai.png"]')).toBeVisible();
+
+  // 3. Điện thoại ghi thêm -> tự đẩy lên; máy tính bấm đồng bộ -> thấy
+  const v1 = JSON.stringify(fb.head('u1')!.fields);
+  await addExpense(phone, 'Trà sữa điện thoại', '30000');
+  await expect.poll(() => JSON.stringify(fb.head('u1')!.fields), { timeout: 15_000 }).not.toBe(v1);
+  await pc.goto('/transactions');
+  await pc.getByRole('button', { name: 'Đồng bộ tài khoản' }).click();
+  await expect(seeTx(pc, 'Trà sữa điện thoại')).toBeVisible();
+
+  // 4. Máy thứ ba đã có dữ liệu riêng -> đăng nhập: app hỏi, không tự ghi đè
+  await setup(other, 'Thảo');
+  await addExpense(other, 'Bánh mì máy cũ', '20000');
+  const before = JSON.stringify(fb.head('u1')!.fields);
+  await loginInSettings(other, false);
+  await expect(other.getByText('Chọn dữ liệu để giữ')).toBeVisible();
+  expect(JSON.stringify(fb.head('u1')!.fields)).toBe(before); // tài khoản chưa bị đổi
+  await other.getByRole('button', { name: 'Dùng bản trên tài khoản' }).click();
+  await expect(other.getByText('Chọn dữ liệu để giữ')).toBeHidden();
+  await other.goto('/transactions');
+  await expect(seeTx(other, 'Trà sữa điện thoại')).toBeVisible();
+
+  // 5. Dữ liệu cũ của máy thứ ba vẫn khôi phục được từ bản sao lưu tự động
+  await other.goto('/settings?tab=data');
+  const row = other.locator('li', { hasText: 'Trước khi nối tài khoản' }).first();
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'Khôi phục' }).click();
+  await other.getByRole('dialog').locator('input').last().fill('KHOI PHUC');
+  await other.getByRole('dialog').getByRole('button', { name: 'Khôi phục' }).click();
+  await expect(other.getByText(/Khôi phục thành công/)).toBeVisible();
+  // Đang dùng tài khoản: app không tự đè bản vừa khôi phục lên tài khoản mà hỏi lại
+  const head2 = JSON.stringify(fb.head('u1')!.fields);
+  await expect(other.getByText('Chọn dữ liệu để giữ')).toBeVisible({ timeout: 15_000 });
+  expect(JSON.stringify(fb.head('u1')!.fields)).toBe(head2);
+  await other.getByRole('button', { name: 'Giữ bản trên máy này' }).click();
+  await expect(other.getByText('Chọn dữ liệu để giữ')).toBeHidden();
+  await expect.poll(() => JSON.stringify(fb.head('u1')!.fields)).not.toBe(head2);
+  await other.goto('/transactions');
+  await expect(seeTx(other, 'Bánh mì máy cũ')).toBeVisible();
+  // Bản trên tài khoản vừa bị thay vẫn được cất lại trên máy này
+  await other.goto('/settings?tab=data');
+  await expect(other.getByText('Bản trên tài khoản (đã thay)').first()).toBeVisible();
+
+  // 6. Sai mật khẩu -> báo lỗi, không đổi gì
+  await pc.goto('/settings?tab=data');
+  await pc.getByRole('button', { name: 'Đăng xuất' }).first().click();
+  await pc.getByRole('dialog').getByRole('button', { name: 'Đăng xuất' }).click();
+  await pc.getByPlaceholder('ví dụ: thao').fill('thao');
+  await pc.locator('input[autocomplete=current-password]').fill('sai-mat-khau');
+  await pc.getByRole('button', { name: 'Đăng nhập và đồng bộ' }).click();
+  await expect(pc.getByText('Sai tên đăng nhập hoặc mật khẩu')).toBeVisible();
+
+  expect(errors).toEqual([]);
+  for (const c of [pcCtx, phoneCtx, otherCtx]) await c.close();
+});

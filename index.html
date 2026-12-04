@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#269176" />
+    <meta name="description" content="Quản lý thu chi - Chi tiêu thông minh, tiết kiệm vui vẻ" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quản lý thu chi" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Quản lý thu chi</title>
+  </head>
+  <body>
+    <style>
+      #boot-help{opacity:0;animation:boot-show .3s 8s forwards;font-family:system-ui,sans-serif;max-width:420px;margin:15vh auto;padding:24px;text-align:center;color:#1f3b33;line-height:1.5}
+      @keyframes boot-show{to{opacity:1}}
+    </style>
+    <div id="root">
+      <div id="boot-help">
+        <p style="font-size:20px;font-weight:600;margin:0 0 8px">Quản lý thu chi</p>
+        <p style="margin:0 0 8px">Ứng dụng chưa mở được. Thường do bản đưa lên Netlify thiếu thư mục <b>assets</b>.</p>
+        <p style="margin:0;font-size:14px;color:#5b6b66">Hãy giải nén file web và kéo thả <b>cả thư mục</b> lên Netlify (không chọn từng file). Dữ liệu trên máy này không bị mất. Sau đó tải lại trang.</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+# Netlify tự build mỗi khi có thay đổi trên GitHub.
+# Nhánh main -> site chính (thaota.netlify.app). Pull request -> bản xem thử riêng (deploy preview), không ảnh hưởng site chính.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
