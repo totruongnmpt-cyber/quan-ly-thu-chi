@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronRight, Coffee, Eye, EyeOff, HandCoins, ImagePlus, PiggyBank, Plus, Scale, Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AssetArea, CategoryBars, CumulativeLines, Donut, Gauge, IncomeExpenseBars, WeekdayBars, token } from '@/components/charts';
 import { IconBubble } from '@/components/Icon';
@@ -14,7 +14,7 @@ import { ThemeScene, hasScene } from './ThemeScene';
 import { MAIN_SHORTCUTS, ShortcutGrid } from '@/features/more/Shortcuts';
 import { useAction } from '@/hooks/data';
 import { useSession } from '@/app/session';
-import { greeting, QUOTES } from '@/app/themes';
+import { currentQuote, greeting } from '@/app/themes';
 import { api, qs } from '@/lib/api';
 import { dmy, FREQ_LABEL, hourVN, pct, vnd } from '@/lib/format';
 import { TxRow } from '@/features/transactions/TxRow';
@@ -58,7 +58,7 @@ export function DashboardPage() {
   const q = useQuery({ queryKey: ['dashboard', period], queryFn: () => api.get<Dashboard>('/dashboard' + qs(period)) });
   const d = q.data;
   const toTx = (extra: Record<string, unknown> = {}) => nav('/transactions' + qs({ from: d?.range.from, to: d?.range.to, ...extra }));
-  const quote = QUOTES[new Date().getDate() % QUOTES.length];
+  const quote = useMemo(() => currentQuote(), []);
 
   return (
     <div className="space-y-4">
@@ -98,7 +98,9 @@ export function DashboardPage() {
           </div>
           <p className="mt-2 flex items-start gap-1.5 pr-10 text-[13px] italic text-white/85">
             <span className="-mt-1 font-serif text-2xl font-bold not-italic leading-none text-gold">“</span>
-            <span className={clsx(SCRIPT_THEMES.includes(settings.theme ?? '') && 'font-script text-[17px] not-italic leading-snug text-[#F3DFA8]')}>{quote}</span>
+            <span className={clsx(SCRIPT_THEMES.includes(settings.theme ?? '') && 'font-script text-[17px] not-italic leading-snug text-[#F3DFA8]')}>{quote.text}
+              <span className="ml-1.5 whitespace-nowrap text-[11px] not-italic text-white/60">— {quote.by}</span>
+            </span>
           </p>
           <div className="mt-3 h-px w-40 bg-white/20" />
           <div className="relative mt-3 flex flex-col items-start gap-3">

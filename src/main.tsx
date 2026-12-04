@@ -10,6 +10,7 @@ import { housekeeping } from './local/router';
 import { acquireSingleTab, ready } from './local/engine';
 import { initSync } from './local/drive';
 import { initCloud } from './local/cloud';
+import { nextQuote } from './app/themes';
 import { SyncBridge } from './features/sync/Sync';
 
 const qc = new QueryClient({
@@ -35,6 +36,7 @@ function Fatal({ text }: { text: string }) {
 }
 
 async function boot() {
+  nextQuote(); // mỗi lần mở app một câu danh ngôn mới
   if (!(await acquireSingleTab())) {
     root.render(<Fatal text="Ứng dụng đang mở ở một tab hoặc cửa sổ khác. Hãy dùng tab đó, hoặc đóng nó rồi bấm Thử lại." />);
     return;
