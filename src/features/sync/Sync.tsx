@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Cloud, CloudOff, CloudUpload, Copy, Download, KeyRound, LogOut, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Card, Field, Modal, Spinner, clsx, useConfirm, useToast } from '@/components/ui';
 import { cancelDeviceLogin, connectDrive, connectDriveAndroid, disconnectDrive, getSyncState, isAndroidApp, openDeviceUrl, resolveConflict, subscribeSync, syncNow, type SyncState } from '@/local/drive';
 import { dmy } from '@/lib/format';
@@ -346,6 +347,11 @@ function CloudCard() {
             <button className="btn-outline btn-sm" onClick={() => setChanging(!changing)}>
               <KeyRound size={14} /> Đổi mật khẩu tài khoản
             </button>
+            {s.admin && (
+              <Link to="/admin" className="btn-outline btn-sm">
+                <ShieldCheck size={14} /> Quản trị (admin)
+              </Link>
+            )}
             <button
               className="btn-ghost btn-sm text-expense"
               onClick={async () => {

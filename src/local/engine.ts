@@ -51,6 +51,13 @@ function openBytes(bytes?: Uint8Array) {
   return d;
 }
 
+/** Mở một bản dữ liệu chỉ để xem (trang Quản trị). Nhớ gọi close() khi xong. */
+export function openViewer(bytes: Uint8Array) {
+  const d = openBytes(bytes);
+  migrate(d); // bản của người dùng app cũ: nâng cấu trúc trong bộ nhớ để đọc giống bản mới
+  return d;
+}
+
 /** Kiểm tra file có phải database MY MONEY CAFÉ hợp lệ. */
 export function validateDbBytes(bytes: Uint8Array): string | null {
   let d: LocalDb | null = null;

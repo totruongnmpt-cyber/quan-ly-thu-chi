@@ -46,7 +46,9 @@ async function wire(ctx: BrowserContext, fb: FakeFirebase) {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const uid = (req.headers()['authorization'] ?? '').replace('Bearer tok-', '');
+    const admin = [...fb.users.entries()].some(([email, u]) => u.uid === uid && email === 'admin@quanlythuchi.app');
     const own = (name: string) => name.startsWith(`${ROOT}/users/${uid}/`);
+    const canRead = (name: string) => own(name) || (admin && name.startsWith(`${ROOT}/users/`));
     const path = decodeURIComponent(new URL(req.url()).pathname).replace(/^\/v1\//, '');
     if (req.method() === 'GET') {
       if (!own(path)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
@@ -55,11 +57,11 @@ async function wire(ctx: BrowserContext, fb: FakeFirebase) {
     }
     if (path === `${ROOT}:batchGet`) {
       const { documents } = req.postDataJSON() as { documents: string[] };
-      if (!documents.every(own)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
+      if (!documents.every(canRead)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
       return route.fulfill(reply(200, documents.map((n) => (fb.docs.has(n) ? { found: { name: n, ...fb.docs.get(n) } } : { missing: n }))));
     }
     if (path === `${ROOT}:commit`) {
-      const { writes } = req.postDataJSON() as { writes: { update?: { name: string; fields: Record<string, unknown> }; delete?: string; currentDocument?: { exists?: boolean; updateTime?: string } }[] };
+      const { writes } = req.postDataJSON() as { writes: { update?: { name: string; fields: Record<string, unknown> }; updateMask?: { fieldPaths: string[] }; delete?: string; currentDocument?: { exists?: boolean; updateTime?: string } }[] };
       for (const w of writes) {
         const name = w.update?.name ?? w.delete!;
         if (!own(name)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
@@ -68,10 +70,16 @@ async function wire(ctx: BrowserContext, fb: FakeFirebase) {
         if (w.currentDocument?.updateTime && cur?.updateTime !== w.currentDocument.updateTime) return route.fulfill(reply(400, { error: { status: 'FAILED_PRECONDITION' } }));
       }
       for (const w of writes) {
-        if (w.update) fb.docs.set(w.update.name, { fields: w.update.fields, updateTime: fb.stamp() });
+        if (w.update) fb.docs.set(w.update.name, { fields: w.updateMask ? { ...fb.docs.get(w.update.name)?.fields, ...w.update.fields } : w.update.fields, updateTime: fb.stamp() });
         else fb.docs.delete(w.delete!);
       }
       return route.fulfill(reply(200, { writeResults: [] }));
+    }
+    if (path === `${ROOT}:runQuery`) {
+      // Quy tắc giả lập: chỉ admin@quanlythuchi.app được liệt kê mọi tài khoản
+      if (!admin) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
+      const rows = [...fb.docs.entries()].filter(([n]) => n.endsWith('/sync/head')).map(([n, d]) => ({ document: { name: n, fields: d.fields, updateTime: d.updateTime } }));
+      return route.fulfill(reply(200, rows));
     }
     return route.fulfill(reply(400, { error: { message: 'unexpected ' + path } }));
   });
@@ -109,10 +117,10 @@ async function addExpense(page: Page, title: string, amount: string, photo = fal
   await expect(page.getByText('Đã lưu giao dịch')).toBeVisible();
 }
 
-async function loginInSettings(page: Page, create: boolean) {
+async function loginInSettings(page: Page, create: boolean, login = 'thao') {
   await page.goto('/settings?tab=data');
   if (create) await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
-  await page.getByPlaceholder('ví dụ: thao').fill('thao');
+  await page.getByPlaceholder('ví dụ: thao').fill(login);
   await page.locator('input[autocomplete=new-password], input[autocomplete=current-password]').nth(0).fill(PASSWORD);
   if (create) await page.locator('input[autocomplete=new-password]').nth(1).fill(PASSWORD);
   await page.getByRole('button', { name: create ? 'Tạo tài khoản và đồng bộ' : 'Đăng nhập và đồng bộ' }).click();
@@ -207,4 +215,40 @@ test('tài khoản dùng chung: không mất dữ liệu khi nối tài khoản,
 
   expect(errors).toEqual([]);
   for (const c of [pcCtx, phoneCtx, otherCtx]) await c.close();
+});
+
+test('trang Quản trị: admin xem danh sách và giao dịch của người dùng, người thường bị từ chối', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Chạy một lần là đủ');
+  test.setTimeout(120_000);
+  const fb = new FakeFirebase();
+  const userCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const adminCtx = await browser.newContext({ ...devices['Pixel 7'] });
+  for (const c of [userCtx, adminCtx]) await wire(c, fb);
+  const user = await userCtx.newPage();
+  const admin = await adminCtx.newPage();
+  const errors: string[] = [];
+  for (const p of [user, admin]) p.on('pageerror', (e) => errors.push(e.message));
+
+  await setup(user, 'Thảo Tạ');
+  await addExpense(user, 'Phở bò sáng', '55000');
+  await loginInSettings(user, true);
+  await expect(user.getByText('đã đồng bộ', { exact: true })).toBeVisible();
+  expect(fb.head('u1')!.fields.login).toEqual({ stringValue: 'thao' });
+  // người thường: không thấy nút Quản trị, mở thẳng đường dẫn thì như trang không tồn tại
+  await expect(user.getByRole('link', { name: 'Quản trị (admin)' })).toHaveCount(0);
+  await user.goto('/admin');
+  await expect(user.getByText('Không tìm thấy trang')).toBeVisible();
+  await expect(user.getByText('Phở bò sáng')).toHaveCount(0);
+
+  await setup(admin, 'Quản trị');
+  await loginInSettings(admin, true, 'admin');
+  await expect(admin.getByText('đã đồng bộ', { exact: true })).toBeVisible();
+  await admin.getByRole('link', { name: 'Quản trị (admin)' }).click();
+  await expect(admin.getByText('Thảo Tạ')).toBeVisible();
+  await admin.getByText('Thảo Tạ').click();
+  await expect(admin.getByText('Phở bò sáng')).toBeVisible();
+  await expect(admin.getByText('−55.000').first()).toBeVisible();
+  expect(errors).toEqual([]);
+  await userCtx.close();
+  await adminCtx.close();
 });

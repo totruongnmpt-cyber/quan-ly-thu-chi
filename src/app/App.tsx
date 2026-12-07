@@ -1,5 +1,6 @@
 import { Coffee } from 'lucide-react';
 import { Link, Route, Routes } from 'react-router-dom';
+import { AdminPage } from '@/features/admin/AdminPage';
 import { Loading } from '@/components/ui';
 import { AccountDetailPage, AccountsPage } from '@/features/accounts/AccountsPage';
 import { AssistantPage } from '@/features/assistant/AssistantPage';
@@ -52,6 +53,7 @@ export function App() {
           <Route path="assistant" element={<AssistantPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="more" element={<MorePage />} />
+          <Route path="admin" element={<AdminPage />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
