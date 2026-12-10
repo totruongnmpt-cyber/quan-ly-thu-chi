@@ -252,3 +252,56 @@ test('trang Quản trị: admin xem danh sách và giao dịch của người d�
   await userCtx.close();
   await adminCtx.close();
 });
+
+test('đổi tài khoản trên cùng máy: dữ liệu mỗi tài khoản giữ riêng, không trộn, quay lại thì còn nguyên', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Chạy một lần là đủ');
+  test.setTimeout(120_000);
+  const fb = new FakeFirebase();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await wire(ctx, fb);
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  // Máy đang dùng tài khoản "thao" có dữ liệu
+  await setup(page, 'Thảo');
+  await addExpense(page, 'Bún chả của Thảo', '40000');
+  await loginInSettings(page, true, 'thao');
+  await expect(page.getByText('đã đồng bộ', { exact: true })).toBeVisible();
+  const thaoHead = JSON.stringify(fb.head('u1')!.fields);
+
+  // Đổi sang tài khoản mới "quantri": máy bắt đầu trống, không đưa dữ liệu của Thảo lên
+  await page.getByRole('button', { name: 'Đổi tài khoản' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Đổi tài khoản' }).click();
+  await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
+  await page.getByPlaceholder('ví dụ: thao').fill('quantri');
+  await expect(page.getByText(/đang giữ dữ liệu của tài khoản/)).toBeVisible();
+  await page.locator('input[autocomplete=new-password]').nth(0).fill(PASSWORD);
+  await page.locator('input[autocomplete=new-password]').nth(1).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Tạo tài khoản và đồng bộ' }).click();
+  await expect(page.getByRole('button', { name: 'Bắt đầu' })).toBeVisible();
+  expect(fb.head('u2')).toBeFalsy();
+  expect(JSON.stringify(fb.head('u1')!.fields)).toBe(thaoHead);
+  await page.getByPlaceholder('Ví dụ: Thảo').fill('Quản trị');
+  const pw = page.locator('input[type=password]');
+  await pw.nth(0).fill(PASSWORD);
+  await pw.nth(1).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Bắt đầu' }).click();
+  await expect(page.getByText('Xin chào, Quản trị')).toBeVisible();
+  await expect.poll(() => !!fb.head('u2'), { timeout: 15_000 }).toBe(true);
+  await page.goto('/transactions');
+  await expect(page.getByText('Bún chả của Thảo')).toHaveCount(0);
+
+  // Khóa app rồi vào lại tài khoản "thao" từ màn hình khóa: dữ liệu của Thảo quay lại, của quản trị được cất riêng
+  await page.getByRole('button', { name: 'Khóa ứng dụng' }).first().click();
+  await page.getByRole('button', { name: 'Đăng nhập tài khoản khác' }).click();
+  await page.getByPlaceholder('ví dụ: thao').fill('thao');
+  await page.locator('input[type=password]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Đăng nhập và đồng bộ' }).click();
+  await expect(page.getByText('Xin chào, Thảo')).toBeVisible();
+  await page.goto('/transactions');
+  await expect(page.getByText('Bún chả của Thảo').filter({ visible: true }).first()).toBeVisible();
+  expect(JSON.stringify(fb.head('u1')!.fields)).toBe(thaoHead);
+  expect(errors).toEqual([]);
+  await ctx.close();
+});

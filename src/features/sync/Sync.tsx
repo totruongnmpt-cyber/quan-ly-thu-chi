@@ -6,7 +6,7 @@ import { Card, Field, Modal, Spinner, clsx, useConfirm, useToast } from '@/compo
 import { cancelDeviceLogin, connectDrive, connectDriveAndroid, disconnectDrive, getSyncState, isAndroidApp, openDeviceUrl, resolveConflict, subscribeSync, syncNow, type SyncState } from '@/local/drive';
 import { dmy } from '@/lib/format';
 import { download } from '@/lib/api';
-import { changeCloudPassword, cloudConfigured, cloudSyncNow, getCloudState, resolveCloudConflict, sendPasswordReset, signInCloud, signOutCloud, subscribeCloud, type CloudState } from '@/local/cloud';
+import { changeCloudPassword, cloudConfigured, lastLogin, cloudSyncNow, getCloudState, resolveCloudConflict, sendPasswordReset, signInCloud, signOutCloud, subscribeCloud, type CloudState } from '@/local/cloud';
 
 export function useSyncState(): SyncState {
   return useSyncExternalStore(subscribeSync, getSyncState);
@@ -225,7 +225,7 @@ function CloudConflictDialog({ s }: { s: CloudState }) {
 }
 
 /** Form đăng nhập / tạo tài khoản. Dùng ở Cài đặt và ở màn hình thiết lập lần đầu. */
-export function CloudLoginForm({ onDone, compact }: { onDone?: (login: string, password: string) => void; compact?: boolean }) {
+export function CloudLoginForm({ onDone, compact, separate }: { onDone?: (login: string, password: string) => void; compact?: boolean; separate?: boolean }) {
   const toast = useToast();
   const [mode, setMode] = useState<'login' | 'create'>('login');
   const [login, setLogin] = useState('');
@@ -233,13 +233,14 @@ export function CloudLoginForm({ onDone, compact }: { onDone?: (login: string, p
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const prev = lastLogin();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
     if (mode === 'create' && pw !== pw2) return setErr('Hai lần nhập mật khẩu chưa khớp');
     setBusy(true);
     try {
-      const st = await signInCloud(login, pw, mode === 'create');
+      const st = await signInCloud(login, pw, mode === 'create', separate);
       if (st.phase === 'error' || st.phase === 'need-tap') setErr(st.message ?? 'Đồng bộ lỗi');
       else toast(st.phase === 'conflict' ? 'Đã đăng nhập. Hãy chọn bản dữ liệu để giữ.' : 'Đã đăng nhập và đồng bộ');
       onDone?.(login, pw);
@@ -277,6 +278,11 @@ export function CloudLoginForm({ onDone, compact }: { onDone?: (login: string, p
           <span>
             Trước khi nối tài khoản, app tự tạo bản sao lưu dữ liệu đang có trên máy này. Không có dữ liệu nào bị xóa: nếu tài khoản đã có dữ liệu khác, app sẽ hỏi bạn giữ bản nào, bản còn lại vẫn được cất lại.
           </span>
+        </p>
+      )}
+      {prev && login.trim() && login.trim().toLowerCase() !== prev && (
+        <p className="rounded-xl bg-gold/10 p-3 text-[12px]">
+          Máy này đang giữ dữ liệu của tài khoản <b>{prev}</b>. Khi vào tài khoản khác, dữ liệu đó được cất riêng trên máy (kèm một bản sao lưu), không bị trộn hay đưa sang tài khoản mới. Đăng nhập lại <b>{prev}</b> là có lại.
         </p>
       )}
       {err && <p className="text-expense">{err}</p>}
@@ -352,6 +358,14 @@ function CloudCard() {
                 <ShieldCheck size={14} /> Quản trị (admin)
               </Link>
             )}
+            <button
+              className="btn-outline btn-sm"
+              onClick={async () => {
+                if (await confirm({ title: 'Đổi sang tài khoản khác?', message: 'Máy này sẽ đăng xuất khỏi tài khoản hiện tại. Sau đó nhập tên đăng nhập khác ở ô bên dưới. Dữ liệu của tài khoản hiện tại được cất riêng trên máy và vẫn còn trên máy chủ.', confirmText: 'Đổi tài khoản' })) await signOutCloud();
+              }}
+            >
+              <UserRound size={14} /> Đổi tài khoản
+            </button>
             <button
               className="btn-ghost btn-sm text-expense"
               onClick={async () => {
