@@ -308,3 +308,41 @@ describe('Báo cáo theo tài khoản', () => {
     expect(cash.closing).toBe(2_950_000);
   });
 });
+
+describe('Công nợ: sửa nhầm và tính vào tổng tài sản', () => {
+  it('đổi đi vay <-> cho vay đảo chiều dòng tiền, số dư đúng lại', async () => {
+    const { cashId } = await setup(env, 10_000_000);
+    const d = (await env.api.post('/debts', { debt_type: 'PAYABLE', person_name: 'An', principal_amount: 2_000_000, start_date: '2026-11-01', account_id: cashId, record_cash_flow: true })).body.id;
+    await env.api.post(`/debts/${d}/payments`, { amount: 500_000, payment_date: '2026-11-05', account_id: cashId });
+    expect(await balance(cashId)).toBe(11_500_000); // +2tr vay, -0,5tr trả
+    // Ghi nhầm: thật ra là cho An vay
+    expect((await env.api.put(`/debts/${d}`, { debt_type: 'RECEIVABLE', person_name: 'An', principal_amount: 2_000_000, start_date: '2026-11-01' })).status).toBe(200);
+    expect(await balance(cashId)).toBe(8_500_000); // -2tr cho vay, +0,5tr thu nợ
+    const debt = (await env.api.get(`/debts/${d}`)).body;
+    expect(debt.debt_type).toBe('RECEIVABLE');
+    expect(debt.remaining).toBe(1_500_000);
+    expect((await summary()).expense).toBe(0);
+    // Bỏ ghi nhận tiền lúc phát sinh
+    await env.api.put(`/debts/${d}`, { debt_type: 'RECEIVABLE', person_name: 'An', principal_amount: 2_000_000, start_date: '2026-11-01', record_cash_flow: false });
+    expect(await balance(cashId)).toBe(10_500_000);
+  });
+  it('tổng tài sản trừ khoản phải trả, cộng phải thu; tắt thì không tính', async () => {
+    const { cashId } = await setup(env, 10_000_000);
+    const pay = (await env.api.post('/debts', { debt_type: 'PAYABLE', person_name: 'Ngân hàng', principal_amount: 3_000_000, start_date: '2026-11-01' })).body.id;
+    await env.api.post('/debts', { debt_type: 'RECEIVABLE', person_name: 'Bình', principal_amount: 1_000_000, start_date: '2026-11-01' });
+    let k = (await env.api.get(`/dashboard?${range}`)).body.kpi;
+    expect(k.cash_total).toBe(10_000_000);
+    expect(k.debt_included).toBe(-2_000_000);
+    expect(k.total_assets).toBe(8_000_000);
+    await env.api.post(`/debts/${pay}/include`, { include: false });
+    k = (await env.api.get(`/dashboard?${range}`)).body.kpi;
+    expect(k.total_assets).toBe(11_000_000);
+    // tiết kiệm không liên kết tài khoản: mặc định không tính, bật thì cộng
+    const g = (await env.api.post('/savings', { name: 'Heo đất', target_amount: 5_000_000, start_date: '2026-11-01' })).body.id;
+    await env.api.post(`/savings/${g}/contributions`, { kind: 'DEPOSIT', amount: 400_000, contribution_date: '2026-11-02' });
+    expect((await env.api.get(`/dashboard?${range}`)).body.kpi.total_assets).toBe(11_000_000);
+    await env.api.post(`/savings/${g}/include`, { include: true });
+    expect((await env.api.get(`/dashboard?${range}`)).body.kpi.total_assets).toBe(11_400_000);
+    expect(cashId).toBeGreaterThan(0);
+  });
+});

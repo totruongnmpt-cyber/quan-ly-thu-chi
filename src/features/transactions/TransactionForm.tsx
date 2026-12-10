@@ -1,11 +1,11 @@
 import { ArrowRight, ChevronRight } from 'lucide-react';
-import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { IconBubble } from '@/components/Icon';
 import { Field, Modal, Segmented, clsx } from '@/components/ui';
 import { useAccounts, useAction, useCategories } from '@/hooks/data';
 import { api } from '@/lib/api';
-import { OPS, evalAmount, formatExpr, normalizeExpr } from '@/lib/calc';
+import { CalcPad } from '@/components/CalcPad';
+import { evalAmount, formatExpr, normalizeExpr } from '@/lib/calc';
 import { nowTimeVN, todayVN, vnd } from '@/lib/format';
 import type { Account, Attachment, Category, Transaction } from '@/types';
 import { AttachmentPicker } from './Attachments';
@@ -293,7 +293,7 @@ function AmountCard({
           value={formatExpr(expr)}
           onFocus={() => setPad(true)}
           onClick={() => setPad(true)}
-          onBlur={() => setPad(false)}
+          onBlur={() => setTimeout(() => { if (document.activeElement !== ref.current) setPad(false); }, 250)}
           onChange={(e) => apply(normalizeExpr(e.target.value))}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === '=') {
@@ -343,62 +343,6 @@ function AmountCard({
       )}
     </div>
   );
-}
-
-/** Bàn phím tính tiền: số, 000, + − × ÷, xóa, =. Trên điện thoại nằm dưới đáy màn hình như bàn phím; bấm không làm mất con trỏ ở ô số tiền. */
-function CalcPad({ tone, expr, apply, onDone, docked }: { tone: string; expr: string; apply: (v: string) => void; onDone: () => void; docked: boolean }) {
-  const keep = (e: React.PointerEvent | React.MouseEvent) => e.preventDefault();
-  const last = expr.match(/\d+$/)?.[0] ?? '';
-  const press = (k: string) => {
-    if (/^\d$/.test(k)) {
-      if (last.length >= 12) return;
-      apply(last === '0' ? expr.slice(0, -1) + k : expr + k);
-    } else if (k === '000') {
-      if (last && last !== '0' && last.length <= 9) apply(expr + '000');
-    } else if (OPS.includes(k)) {
-      if (!expr) return;
-      apply(OPS.includes(expr.slice(-1)) ? expr.slice(0, -1) + k : expr + k);
-    } else if (k === '⌫') apply(expr.slice(0, -1));
-    else if (k === 'AC') apply('');
-    else if (k === '=') {
-      const r = evalAmount(expr);
-      if (r !== null) apply(String(r));
-    }
-  };
-  const keys = ['AC', '÷', '×', '⌫', '7', '8', '9', '−', '4', '5', '6', '+', '1', '2', '3', 'Xong', '0', '000', '='];
-  const label: Record<string, string> = { AC: 'Xóa hết', '⌫': 'Xóa lùi', '÷': 'Chia', '×': 'Nhân', '−': 'Trừ', '+': 'Cộng', '=': 'Bằng', '000': 'Thêm 000' };
-  const pad = (
-    <div
-      className={clsx('grid grid-cols-4', docked ? 'safe-bottom fixed inset-x-0 bottom-0 z-[60] gap-px border-t border-line bg-line shadow-pop' : 'mt-2 gap-1.5')}
-      onPointerDown={keep}
-      onMouseDown={keep}
-      role="group"
-      aria-label="Bàn phím tính tiền"
-    >
-      {keys.map((k) => {
-        if (k === 'Xong')
-          return (
-            <button key={k} type="button" onClick={onDone} className={clsx('row-span-2 text-[18px] font-bold text-white transition active:opacity-80', !docked && 'rounded-xl shadow-sm')} style={{ background: `rgb(var(--c-${tone}))` }}>
-              Xong
-            </button>
-          );
-        const op = OPS.includes(k) || k === '=' || k === 'AC' || k === '⌫';
-        return (
-          <button
-            key={k}
-            type="button"
-            aria-label={label[k] ?? k}
-            onClick={() => press(k)}
-            className={clsx('num font-semibold transition active:opacity-60', docked ? 'h-[52px] text-[22px]' : 'h-11 rounded-xl text-[18px] shadow-sm', op ? 'bg-cream text-ink' : 'bg-surface text-ink')}
-            style={op && k !== 'AC' && k !== '⌫' ? { color: `rgb(var(--c-${tone}))` } : undefined}
-          >
-            {k}
-          </button>
-        );
-      })}
-    </div>
-  );
-  return docked ? createPortal(pad, document.body) : pad;
 }
 
 /** Lưới danh mục 4 cột; chọn danh mục có mục con thì bảng mục con hiện ngay dưới hàng đó để chọn tiếp. */

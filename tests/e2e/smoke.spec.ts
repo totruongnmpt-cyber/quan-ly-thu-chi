@@ -12,7 +12,7 @@ async function enter(page: Page) {
     const pw = page.locator('input[type=password]');
     await pw.nth(0).fill(PASSWORD);
     await pw.nth(1).fill(PASSWORD);
-    await page.locator('input[inputmode=numeric]').fill('2000000');
+    await page.locator('input[data-money]').fill('2000000');
     await setup.click();
   } else if (await unlock.isVisible()) {
     await page.locator('input[type=password]').fill(PASSWORD);

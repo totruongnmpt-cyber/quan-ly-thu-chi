@@ -54,7 +54,10 @@ export function listDebts(ctx: Ctx, filter: { type?: string; status?: string } =
 
 export function debtTotals(ctx: Ctx) {
   const all = listDebts(ctx, { status: 'OPEN' });
+  const inc = all.filter((d) => d.include_in_total !== 0);
   return {
+    /** Phần tính vào Tổng tài sản (chỉ các khoản đang bật "Tính vào tổng tài sản"). */
+    included_net: inc.reduce((s, d) => s + (d.debt_type === 'RECEIVABLE' ? d.remaining : -d.remaining), 0),
     receivable: all.filter((d) => d.debt_type === 'RECEIVABLE').reduce((s, d) => s + d.remaining, 0),
     payable: all.filter((d) => d.debt_type === 'PAYABLE').reduce((s, d) => s + d.remaining, 0),
     overdue: all.filter((d) => d.is_overdue).length,
@@ -105,19 +108,55 @@ export function createDebt(ctx: Ctx, input: unknown, opts: { isDemo?: boolean } 
   })();
 }
 
+const debtUpdateSchema = debtSchema
+  .pick({ person_name: true, principal_amount: true, start_date: true, due_date: true, note: true })
+  .extend({ debt_type: z.enum(['RECEIVABLE', 'PAYABLE']).optional(), record_cash_flow: z.boolean().optional(), account_id: zOptId });
+
+const disbTitle = (type: string, person: string) => (type === 'RECEIVABLE' ? `Cho ${person} vay` : `Vay của ${person}`);
+const payTitle = (type: string, person: string) => (type === 'RECEIVABLE' ? `Thu nợ từ ${person}` : `Trả nợ cho ${person}`);
+
+/**
+ * Sửa khoản công nợ, kể cả khi ghi nhầm:
+ * - Đổi loại (đi vay <-> cho vay): đảo chiều mọi giao dịch dòng tiền liên kết (DEBT_IN <-> DEBT_OUT) để số dư đúng lại.
+ * - Bật/tắt hoặc đổi tài khoản ghi nhận tiền lúc phát sinh: tạo, sửa hoặc xóa giao dịch giải ngân tương ứng.
+ */
 export function updateDebt(ctx: Ctx, id: number, input: unknown) {
   const before = getDebt(ctx, id);
-  const d = debtSchema.pick({ person_name: true, principal_amount: true, start_date: true, due_date: true, note: true }).parse(input);
+  const d = debtUpdateSchema.parse(input);
   if (d.principal_amount < before.paid_amount) throw badRequest('Số tiền gốc không được nhỏ hơn số đã thanh toán');
   if (d.due_date && d.due_date < d.start_date) throw badRequest('Hạn thanh toán phải sau ngày phát sinh');
+  const type = d.debt_type ?? before.debt_type;
+  const record = d.record_cash_flow ?? !!before.disbursement_transaction_id;
+  const accountId = record ? (d.record_cash_flow === undefined ? before.account_id : d.account_id) ?? null : null;
+  if (record && !accountId) throw badRequest('Chọn tài khoản để ghi nhận dòng tiền khi phát sinh khoản nợ');
+  const now = nowISO();
   ctx.db.transaction(() => {
     ctx.db
-      .prepare('UPDATE debts SET person_name=?, principal_amount=?, start_date=?, due_date=?, note=?, updated_at=? WHERE id=?')
-      .run(d.person_name, d.principal_amount, d.start_date, d.due_date ?? null, d.note ?? null, nowISO(), id);
-    if (before.disbursement_transaction_id) {
+      .prepare('UPDATE debts SET debt_type=?, person_name=?, principal_amount=?, start_date=?, due_date=?, note=?, account_id=?, updated_at=? WHERE id=?')
+      .run(type, d.person_name, d.principal_amount, d.start_date, d.due_date ?? null, d.note ?? null, record ? accountId : before.account_id, now, id);
+    // Giao dịch giải ngân (tiền lúc phát sinh)
+    const disbType = type === 'RECEIVABLE' ? 'DEBT_OUT' : 'DEBT_IN';
+    let disbId: number | null = before.disbursement_transaction_id ?? null;
+    if (disbId && !record) {
+      ctx.db.prepare('UPDATE transactions SET deleted_at=?, updated_at=? WHERE id=?').run(now, now, disbId);
+      disbId = null;
+    } else if (record && accountId) {
+      validateTxBusiness(ctx, { transaction_type: disbType, transaction_date: d.start_date, account_id: accountId }, { allowInactive: true });
+      if (disbId) {
+        ctx.db
+          .prepare('UPDATE transactions SET transaction_type=?, amount=?, transaction_date=?, account_id=?, title=?, counterparty=?, updated_at=? WHERE id=?')
+          .run(disbType, d.principal_amount, d.start_date, accountId, disbTitle(type, d.person_name), d.person_name, now, disbId);
+      } else {
+        disbId = insertTx(ctx, { transaction_type: disbType, transaction_date: d.start_date, amount: d.principal_amount, account_id: accountId, title: disbTitle(type, d.person_name), counterparty: d.person_name, debt_id: id });
+      }
+    }
+    ctx.db.prepare('UPDATE debts SET disbursement_transaction_id=? WHERE id=?').run(disbId, id);
+    // Đổi loại: đảo chiều các lần thanh toán đã ghi qua tài khoản
+    if (type !== before.debt_type) {
+      const payType = type === 'RECEIVABLE' ? 'DEBT_IN' : 'DEBT_OUT';
       ctx.db
-        .prepare('UPDATE transactions SET amount=?, transaction_date=?, counterparty=?, updated_at=? WHERE id=?')
-        .run(d.principal_amount, d.start_date, d.person_name, nowISO(), before.disbursement_transaction_id);
+        .prepare(`UPDATE transactions SET transaction_type=?, title=?, updated_at=? WHERE id IN (SELECT transaction_id FROM debt_payments WHERE debt_id=? AND transaction_id IS NOT NULL)`)
+        .run(payType, payTitle(type, d.person_name), now, id);
     }
     refreshDebtStatus(ctx, id);
     audit(ctx.db, ctx.userId, 'debt', id, 'update', before, d);
@@ -166,6 +205,13 @@ export function deletePayment(ctx: Ctx, debtId: number, paymentId: number) {
     refreshDebtStatus(ctx, debtId);
     audit(ctx.db, ctx.userId, 'debt_payment', paymentId, 'delete', p);
   })();
+}
+
+/** Bật/tắt tính khoản công nợ vào Tổng tài sản (phải thu cộng, phải trả trừ). */
+export function setDebtInclude(ctx: Ctx, id: number, include: unknown) {
+  getDebt(ctx, id);
+  ctx.db.prepare('UPDATE debts SET include_in_total=?, updated_at=? WHERE id=?').run(include ? 1 : 0, nowISO(), id);
+  audit(ctx.db, ctx.userId, 'debt', id, 'include', undefined, { include: !!include });
 }
 
 export function setDebtStatus(ctx: Ctx, id: number, status: 'OPEN' | 'CANCELLED') {

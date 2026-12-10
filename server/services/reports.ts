@@ -242,7 +242,7 @@ export function dashboard(ctx: Ctx, f: RangeFilter) {
   return {
     range: f,
     kpi: {
-      total_assets: totalAssets(ctx),
+      ...assetBreakdown(ctx, debts.included_net),
       income: s.income,
       expense: s.expense,
       net: s.net,
@@ -462,4 +462,17 @@ export function accountReport(ctx: Ctx, accountId: number, f: RangeFilter) {
     income_by_category: byCategory(ctx, 'INCOME', af),
     top_expenses: topTransactions(ctx, af, 'EXPENSE', 5),
   };
+}
+
+/**
+ * Tổng tài sản trên Tổng quan = tiền trong các tài khoản đang dùng
+ *   + công nợ đang bật "Tính vào tổng tài sản" (phải thu cộng, phải trả trừ, theo số còn lại)
+ *   + mục tiêu tiết kiệm đang bật (chỉ mục tiêu không liên kết tài khoản, tránh tính trùng).
+ */
+export function assetBreakdown(ctx: Ctx, debtIncluded: number) {
+  const cash = totalAssets(ctx);
+  const r = ctx.db
+    .prepare(`SELECT COALESCE(SUM(current_amount),0) AS s FROM savings_goals WHERE user_id=? AND include_in_total=1 AND account_id IS NULL`)
+    .get(ctx.userId) as { s: number };
+  return { total_assets: cash + debtIncluded + r.s, cash_total: cash, debt_included: debtIncluded, savings_included: r.s };
 }

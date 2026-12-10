@@ -105,6 +105,14 @@ export function updateGoal(ctx: Ctx, id: number, input: unknown) {
   audit(ctx.db, ctx.userId, 'savings_goal', id, 'update', before, d);
 }
 
+/** Bật/tắt tính mục tiêu vào Tổng tài sản. Mục tiêu có tài khoản liên kết thì tiền đã nằm trong số dư tài khoản, không tính thêm. */
+export function setGoalInclude(ctx: Ctx, id: number, include: unknown) {
+  const g = getGoal(ctx, id);
+  if (include && g.account_id) throw badRequest('Tiền của mục tiêu này đã nằm trong tài khoản liên kết nên đã được tính vào Tổng tài sản');
+  ctx.db.prepare('UPDATE savings_goals SET include_in_total=?, updated_at=? WHERE id=?').run(include ? 1 : 0, nowISO(), id);
+  audit(ctx.db, ctx.userId, 'savings_goal', id, 'include', undefined, { include: !!include });
+}
+
 export function setGoalStatus(ctx: Ctx, id: number, status: 'ACTIVE' | 'PAUSED' | 'COMPLETED') {
   getGoal(ctx, id);
   ctx.db.prepare('UPDATE savings_goals SET status=?, updated_at=? WHERE id=?').run(status, nowISO(), id);

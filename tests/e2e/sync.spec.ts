@@ -76,7 +76,7 @@ async function setup(page: Page, name: string) {
   const pw = page.locator('input[type=password]');
   await pw.nth(0).fill(PASSWORD);
   await pw.nth(1).fill(PASSWORD);
-  await page.locator('input[inputmode=numeric]').fill('2000000');
+  await page.locator('input[data-money]').fill('2000000');
   await page.getByRole('button', { name: 'Bắt đầu' }).click();
   await expect(page.getByText('Tổng tài sản tiền hiện tại')).toBeVisible();
 }
