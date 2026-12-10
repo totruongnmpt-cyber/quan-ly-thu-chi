@@ -587,16 +587,74 @@ export async function resolveCloudConflict(keep: 'local' | 'remote') {
   }
 }
 
-/** Đăng nhập hoặc tạo tài khoản rồi đồng bộ lần đầu. Không xóa dữ liệu nào. */
-export async function signInCloud(login: string, password: string, create: boolean) {
+// ---------- Đổi tài khoản trên cùng một máy ----------
+/** Dữ liệu của một tài khoản được cất riêng trên máy khi chuyển sang tài khoản khác. */
+interface Parked {
+  bytes: Uint8Array;
+  baseVersion: string | null;
+  dirty: boolean;
+  uploaded: string[];
+  login: string | null;
+  at: string;
+}
+const parkKey = (uid: string | null) => `cloud:parked:${uid ?? 'local'}`;
+
+/** Tài khoản lần gần nhất dùng trên máy này (kể cả đã đăng xuất). */
+export const lastLogin = () => meta.login;
+
+/**
+ * Chuyển dữ liệu trên máy sang tài khoản khác mà không trộn lẫn:
+ * cất bản đang dùng (kèm một bản sao lưu), rồi lấy lại bản đã cất của tài khoản mới, hoặc bắt đầu trống
+ * để lần đồng bộ sau tải dữ liệu của tài khoản đó về. Không đẩy dữ liệu tài khoản này lên tài khoản kia.
+ */
+async function switchLocalData(from: string | null, to: string) {
+  adopting = true;
+  try {
+    await exclusive(async () => {
+      await engine.persist();
+      const cur: Parked = { bytes: engine.exportDbBytes(), baseVersion: meta.baseVersion, dirty: meta.dirty, uploaded: meta.uploaded, login: meta.login, at: new Date().toISOString() };
+      await idb.put('kv', parkKey(from), cur);
+      await engine.createSnapshot('before-account');
+      const parked = await idb.get<Parked>('kv', parkKey(to));
+      if (parked) {
+        await engine.replaceDb(parked.bytes);
+        meta.baseVersion = parked.baseVersion;
+        meta.dirty = parked.dirty;
+        meta.uploaded = parked.uploaded ?? [];
+        await idb.del('kv', parkKey(to));
+      } else {
+        await engine.resetEmpty();
+        meta.baseVersion = null;
+        meta.dirty = false;
+        meta.uploaded = [];
+      }
+    });
+  } finally {
+    adopting = false;
+  }
+  window.dispatchEvent(new CustomEvent('mmc:data-replaced'));
+  window.dispatchEvent(new CustomEvent('mmc:backups-changed'));
+}
+
+/**
+ * Đăng nhập hoặc tạo tài khoản rồi đồng bộ. Không xóa dữ liệu nào.
+ * separate = true: dữ liệu đang có trên máy luôn được cất riêng, không đưa lên tài khoản đăng nhập (dùng ở màn hình khóa).
+ */
+export async function signInCloud(login: string, password: string, create: boolean, separate = false) {
   if (!cloudConfigured()) throw new Error('App chưa được cấu hình Firebase');
   const email = loginToEmail(login);
   if (create && password.length < 8) throw new Error('Mật khẩu tối thiểu 8 ký tự');
   const r = await authPost(create ? 'accounts:signUp' : 'accounts:signInWithPassword', { email, password, returnSecureToken: true });
   if (meta.uid !== r.localId) {
-    // Tài khoản khác lần trước: coi như lần đầu (sẽ hỏi nếu cả hai bên có dữ liệu)
-    meta.baseVersion = null;
-    meta.uploaded = [];
+    if (isInitialized() && (meta.uid !== null || separate)) {
+      meta.enabled = false; // dừng đồng bộ tài khoản cũ trong lúc chuyển
+      // Máy đang giữ dữ liệu của tài khoản khác: cất riêng, không trộn sang tài khoản này
+      await switchLocalData(meta.uid, r.localId);
+    } else {
+      // Máy chưa nối tài khoản nào: lần đầu nối (sẽ hỏi nếu cả hai bên có dữ liệu)
+      meta.baseVersion = null;
+      meta.uploaded = [];
+    }
   }
   meta.uid = r.localId;
   meta.login = displayLogin(r.email ?? email);

@@ -144,6 +144,7 @@ export function SetupScreen() {
 
 export function LoginScreen({ locked, name }: { locked?: boolean; name?: string }) {
   const { refresh } = useSession();
+  const [other, setOther] = useState(false);
   const [pw, setPw] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const m = useMutation({
@@ -157,6 +158,27 @@ export function LoginScreen({ locked, name }: { locked?: boolean; name?: string 
       setPw('');
     },
   });
+  /** Vào tài khoản khác từ màn hình khóa: dữ liệu đang khóa được cất riêng, không mở ra và không đưa sang tài khoản kia. */
+  const afterOther = async (_login: string, password: string) => {
+    const st = await api.get<AuthStatus>('/auth/status');
+    if (st.initialized) await api.post('/auth/login', { password }).catch(() => undefined);
+    await refresh();
+  };
+  if (other)
+    return (
+      <Shell>
+        <div className="space-y-4">
+          <div>
+            <h2 className="font-serif text-xl text-deep dark:text-ink">Đăng nhập tài khoản khác</h2>
+            <p className="text-sm text-muted">Dữ liệu đang có trên máy này được cất riêng (kèm bản sao lưu). Đăng nhập lại tài khoản cũ là có lại.</p>
+          </div>
+          <CloudLoginForm compact separate onDone={(l, p) => void afterOther(l, p)} />
+          <button className="btn-ghost btn-sm w-full" onClick={() => setOther(false)}>
+            Quay lại mở khóa
+          </button>
+        </div>
+      </Shell>
+    );
   return (
     <Shell>
       <form
@@ -183,6 +205,11 @@ export function LoginScreen({ locked, name }: { locked?: boolean; name?: string 
         <button className="btn-primary h-12 w-full text-base" disabled={m.isPending || !pw}>
           {m.isPending ? 'Đang mở...' : 'Mở khóa'}
         </button>
+        {cloudConfigured() && (
+          <button type="button" className="btn-ghost btn-sm w-full" onClick={() => setOther(true)}>
+            <UserRound size={16} /> Đăng nhập tài khoản khác
+          </button>
+        )}
       </form>
     </Shell>
   );

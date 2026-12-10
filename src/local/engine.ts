@@ -154,6 +154,17 @@ export async function replaceDb(bytes: Uint8Array) {
   for (const l of listeners) l('replaced');
 }
 
+/** Bắt đầu một database trống (đổi sang tài khoản chưa có dữ liệu trên máy này). Gọi sau khi đã cất bản cũ. */
+export async function resetEmpty() {
+  const next = openBytes();
+  migrate(next);
+  db.close();
+  db = next;
+  attach(db);
+  await persist(true);
+  for (const l of listeners) l('replaced');
+}
+
 // ---------- Tệp đính kèm ----------
 const fileKey = (rel: string) => 'att:' + rel;
 let remoteFetcher: ((rel: string) => Promise<Uint8Array | null>) | null = null;
