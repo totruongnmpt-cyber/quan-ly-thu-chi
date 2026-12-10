@@ -24,7 +24,7 @@ import type { Account, Budget, CategoryBreakdown, Goal, Recurring, SeriesPoint, 
 interface Dashboard {
   range: { from: string; to: string };
   label: string;
-  kpi: { total_assets: number; income: number; expense: number; net: number; savings_rate: number | null; receivable: number; payable: number };
+  kpi: { total_assets: number; cash_total: number; debt_included: number; savings_included: number; income: number; expense: number; net: number; savings_rate: number | null; receivable: number; payable: number };
   daily: SeriesPoint[];
   daily_granularity: 'day' | 'month';
   monthly: SeriesPoint[];
@@ -112,6 +112,13 @@ export function DashboardPage() {
                   {hide ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              {d && (d.kpi.debt_included !== 0 || d.kpi.savings_included !== 0) && (
+                <Link to="/debts" className="money num mt-0.5 block text-[11px] text-white/75">
+                  Tiền trong ví {vnd(d.kpi.cash_total)}
+                  {d.kpi.debt_included !== 0 && <> · Công nợ {vnd(d.kpi.debt_included, { sign: true })}</>}
+                  {d.kpi.savings_included !== 0 && <> · Tiết kiệm {vnd(d.kpi.savings_included, { sign: true })}</>}
+                </Link>
+              )}
             </div>
             <button className="btn h-11 bg-white px-5 font-semibold text-primary shadow-[0_6px_16px_-6px_rgb(0_0_0/0.35)] hover:bg-cream" onClick={() => openTx()}>
               <Plus size={18} /> Ghi chép

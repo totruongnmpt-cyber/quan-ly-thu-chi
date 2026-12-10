@@ -104,6 +104,7 @@ export interface Goal {
   days_left: number | null;
   monthly_needed: number | null;
   is_demo: number;
+  include_in_total: number;
 }
 
 export interface Debt {
@@ -123,6 +124,8 @@ export interface Debt {
   is_overdue: boolean;
   payment_count: number;
   is_demo: number;
+  include_in_total: number;
+  disbursement_transaction_id: number | null;
 }
 
 export interface Recurring {

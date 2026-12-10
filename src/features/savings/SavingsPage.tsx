@@ -63,8 +63,8 @@ export function SavingsPage() {
                 </button>
                 <Badge tone={STATUS[g.status][1]}>{STATUS[g.status][0]}</Badge>
               </div>
-              <button className="btn-ghost h-8 w-8 p-0" onClick={() => setForm({ goal: g })} aria-label="Sửa">
-                <Pencil size={15} />
+              <button className="btn-outline h-10 px-3" onClick={() => setForm({ goal: g })} aria-label="Sửa">
+                <Pencil size={16} /> Sửa
               </button>
             </div>
             <div className="mt-4 flex items-end justify-between">
@@ -84,13 +84,14 @@ export function SavingsPage() {
               {g.account_name && <div>Tài khoản liên kết: {g.account_name}</div>}
             </div>
             <div className="mt-4 flex gap-2">
-              <button className="btn-primary btn-sm flex-1" disabled={g.status === 'COMPLETED'} onClick={() => setContrib({ goal: g, kind: 'DEPOSIT' })}>
+              <button className="btn-primary h-11 flex-1" disabled={g.status === 'COMPLETED'} onClick={() => setContrib({ goal: g, kind: 'DEPOSIT' })}>
                 <Plus size={14} /> Góp thêm
               </button>
-              <button className="btn-outline btn-sm flex-1" disabled={!g.current_amount} onClick={() => setContrib({ goal: g, kind: 'WITHDRAW' })}>
+              <button className="btn-outline h-11 flex-1" disabled={!g.current_amount} onClick={() => setContrib({ goal: g, kind: 'WITHDRAW' })}>
                 <Minus size={14} /> Rút
               </button>
             </div>
+            <GoalInclude goal={g} />
           </Card>
         ))}
       </div>
@@ -126,27 +127,27 @@ function GoalForm({ goal, onClose }: { goal?: Goal; onClose: () => void }) {
           {goal && (
             <div className="mr-auto flex gap-1">
               {goal.status === 'ACTIVE' ? (
-                <button className="btn-ghost btn-sm" onClick={() => setStatus.mutate('PAUSED')} title="Tạm dừng">
-                  <Pause size={14} />
+                <button className="btn-outline h-11 px-3" onClick={() => setStatus.mutate('PAUSED')} title="Tạm dừng">
+                  <Pause size={16} /> Dừng
                 </button>
               ) : (
-                <button className="btn-ghost btn-sm" onClick={() => setStatus.mutate('ACTIVE')} title="Tiếp tục">
-                  <Play size={14} />
+                <button className="btn-outline h-11 px-3" onClick={() => setStatus.mutate('ACTIVE')} title="Tiếp tục">
+                  <Play size={16} /> Tiếp
                 </button>
               )}
               {goal.status !== 'COMPLETED' && (
-                <button className="btn-ghost btn-sm" onClick={() => setStatus.mutate('COMPLETED')} title="Đánh dấu hoàn thành">
-                  <CheckCircle2 size={14} />
+                <button className="btn-outline h-11 px-3" onClick={() => setStatus.mutate('COMPLETED')} title="Đánh dấu hoàn thành">
+                  <CheckCircle2 size={16} />
                 </button>
               )}
               <button
-                className="btn-ghost btn-sm text-expense"
+                className="btn-outline h-11 px-3 text-expense"
                 title="Xóa"
                 onClick={async () => {
                   if (await confirm({ title: 'Xóa mục tiêu?', message: 'Lịch sử đóng góp sẽ bị xóa; các giao dịch chuyển tiền liên kết (nếu có) cũng bị xóa để số dư hoàn nguyên.', danger: true, confirmText: 'Xóa' })) del.mutate();
                 }}
               >
-                <Trash2 size={14} />
+                <Trash2 size={16} /> Xóa
               </button>
             </div>
           )}
@@ -300,5 +301,22 @@ function GoalDetail({ id, onClose }: { id: number; onClose: () => void }) {
         </>
       )}
     </Modal>
+  );
+}
+
+/** Bật/tắt tính số đã tích lũy vào Tổng tài sản (chỉ mục tiêu không liên kết tài khoản, tránh tính trùng). */
+function GoalInclude({ goal }: { goal: Goal }) {
+  const on = goal.include_in_total === 1;
+  const set = useAction((v: boolean) => api.post(`/savings/${goal.id}/include`, { include: v }), { success: on ? 'Đã bỏ khỏi Tổng tài sản' : 'Đã tính vào Tổng tài sản' });
+  if (goal.account_id)
+    return <p className="mt-3 rounded-xl bg-latte/30 px-3 py-2 text-[12px] text-muted">Tiền của mục tiêu nằm trong tài khoản {goal.account_name}, đã được tính vào Tổng tài sản.</p>;
+  return (
+    <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-latte/30 px-3 py-2 text-[13px]">
+      <span>
+        Tính vào Tổng tài sản
+        <span className="block text-[11px] text-muted">Chỉ bật nếu tiền này để riêng, không nằm trong tài khoản nào của app</span>
+      </span>
+      <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--c-primary))]" checked={on} disabled={set.isPending} onChange={(e) => set.mutate(e.target.checked)} />
+    </label>
   );
 }

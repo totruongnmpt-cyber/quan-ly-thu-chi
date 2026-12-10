@@ -16,7 +16,7 @@ export function DebtsPage() {
   const [status, setStatus] = useState('OPEN');
   const q = useQuery({ queryKey: ['debts', type, status], queryFn: () => api.get<{ items: Debt[]; totals: { receivable: number; payable: number; overdue: number } }>(`/debts?type=${type}&status=${status === 'ALL' ? '' : status}`) });
   const newType = sp.get('new');
-  const [form, setForm] = useState<{ debt?: Debt; type?: 'RECEIVABLE' | 'PAYABLE' } | null>(newType === 'RECEIVABLE' || newType === 'PAYABLE' ? { type: newType } : null);
+  const [form, setForm] = useState<{ debt?: Debt; type?: 'RECEIVABLE' | 'PAYABLE'; person?: string } | null>(newType === 'RECEIVABLE' || newType === 'PAYABLE' ? { type: newType } : null);
   const [pay, setPay] = useState<Debt | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
   return (
@@ -51,6 +51,14 @@ export function DebtsPage() {
           </Card>
         </div>
       )}
+      <div className="mb-4 grid grid-cols-2 gap-2">
+        <button className="btn h-12 bg-income text-[15px] font-semibold text-white shadow-sm" onClick={() => setForm({ type: 'RECEIVABLE' })}>
+          <Plus size={18} /> Cho vay / Người nợ mình
+        </button>
+        <button className="btn h-12 bg-expense text-[15px] font-semibold text-white shadow-sm" onClick={() => setForm({ type: 'PAYABLE' })}>
+          <Plus size={18} /> Đi vay / Mình nợ
+        </button>
+      </div>
       <div className="mb-4 flex flex-wrap gap-2">
         <Segmented
           value={type || 'ALL'}
@@ -107,39 +115,43 @@ export function DebtsPage() {
               Đã {d.debt_type === 'RECEIVABLE' ? 'thu' : 'trả'} {vnd(d.paid_amount)} / gốc {vnd(d.principal_amount)} · phát sinh {dmy(d.start_date)}
               {d.due_date ? ` · hạn ${dmy(d.due_date)}` : ''}
             </div>
-            <div className="mt-3 flex gap-2">
-              <button className="btn-primary btn-sm flex-1" disabled={d.status !== 'OPEN'} onClick={() => setPay(d)}>
-                {d.debt_type === 'RECEIVABLE' ? 'Ghi nhận thu nợ' : 'Ghi nhận trả nợ'}
+            <div className="mt-3 grid grid-cols-[1fr_auto_auto] gap-2">
+              <button className="btn-primary h-11" disabled={d.status !== 'OPEN'} onClick={() => setPay(d)}>
+                {d.debt_type === 'RECEIVABLE' ? 'Thu nợ' : 'Trả nợ'}
               </button>
-              <button className="btn-outline btn-sm" onClick={() => setForm({ debt: d })} aria-label="Sửa">
-                <Pencil size={14} />
+              <button className="btn-outline h-11 px-3" onClick={() => setForm({ type: d.debt_type, person: d.person_name })} aria-label={d.debt_type === 'RECEIVABLE' ? 'Cho vay thêm' : 'Vay thêm'}>
+                <Plus size={16} /> {d.debt_type === 'RECEIVABLE' ? 'Cho vay thêm' : 'Vay thêm'}
+              </button>
+              <button className="btn-outline h-11 px-3" onClick={() => setForm({ debt: d })} aria-label="Sửa">
+                <Pencil size={16} /> Sửa
               </button>
             </div>
+            <IncludeToggle debt={d} />
           </Card>
         ))}
       </div>
-      {form && <DebtForm debt={form.debt} initialType={form.type} onClose={() => setForm(null)} />}
+      {form && <DebtForm debt={form.debt} initialType={form.type} initialPerson={form.person} names={[...new Set((q.data?.items ?? []).map((x) => x.person_name))]} onClose={() => setForm(null)} />}
       {pay && <PaymentForm debt={pay} onClose={() => setPay(null)} />}
       {detail && <DebtDetail id={detail} onClose={() => setDetail(null)} />}
     </div>
   );
 }
 
-function DebtForm({ debt, initialType, onClose }: { debt?: Debt; initialType?: 'RECEIVABLE' | 'PAYABLE'; onClose: () => void }) {
+function DebtForm({ debt, initialType, initialPerson, names = [], onClose }: { debt?: Debt; initialType?: 'RECEIVABLE' | 'PAYABLE'; initialPerson?: string; names?: string[]; onClose: () => void }) {
   const { data: accounts = [] } = useAccounts();
   const confirm = useConfirm();
   const [type, setType] = useState<'RECEIVABLE' | 'PAYABLE'>(debt?.debt_type ?? initialType ?? 'RECEIVABLE');
-  const [person, setPerson] = useState(debt?.person_name ?? '');
+  const [person, setPerson] = useState(debt?.person_name ?? initialPerson ?? '');
   const [amount, setAmount] = useState<number | null>(debt?.principal_amount ?? null);
   const [start, setStart] = useState(debt?.start_date ?? todayVN());
   const [due, setDue] = useState(debt?.due_date ?? '');
   const [note, setNote] = useState(debt?.note ?? '');
-  const [record, setRecord] = useState(false);
-  const [account, setAccount] = useState<number | null>(null);
+  const [record, setRecord] = useState(!!debt?.disbursement_transaction_id);
+  const [account, setAccount] = useState<number | null>(debt?.disbursement_transaction_id ? debt.account_id : null);
   const save = useAction(
     () =>
       debt
-        ? api.put(`/debts/${debt.id}`, { person_name: person, principal_amount: amount, start_date: start, due_date: due || null, note: note || null })
+        ? api.put(`/debts/${debt.id}`, { debt_type: type, person_name: person, principal_amount: amount, start_date: start, due_date: due || null, note: note || null, record_cash_flow: record, account_id: record ? account : null })
         : api.post('/debts', { debt_type: type, person_name: person, principal_amount: amount, start_date: start, due_date: due || null, note: note || null, record_cash_flow: record, account_id: record ? account : null }),
     { success: 'Đã lưu khoản công nợ', onSuccess: onClose },
   );
@@ -155,22 +167,22 @@ function DebtForm({ debt, initialType, onClose }: { debt?: Debt; initialType?: '
           {debt && (
             <div className="mr-auto flex gap-1">
               {debt.status === 'CANCELLED' ? (
-                <button className="btn-ghost btn-sm" onClick={() => setStatus.mutate('OPEN')} title="Mở lại">
-                  <RotateCcw size={14} />
+                <button className="btn-outline h-11 px-3" onClick={() => setStatus.mutate('OPEN')} title="Mở lại">
+                  <RotateCcw size={16} /> Mở lại
                 </button>
               ) : (
-                <button className="btn-ghost btn-sm" onClick={() => setStatus.mutate('CANCELLED')} title="Hủy khoản nợ (xóa nợ)">
-                  <Ban size={14} />
+                <button className="btn-outline h-11 px-3" onClick={() => setStatus.mutate('CANCELLED')} title="Hủy khoản nợ (xóa nợ)">
+                  <Ban size={16} /> Hủy nợ
                 </button>
               )}
               <button
-                className="btn-ghost btn-sm text-expense"
+                className="btn-outline h-11 px-3 text-expense"
                 title="Xóa"
                 onClick={async () => {
                   if (await confirm({ title: 'Xóa khoản công nợ?', message: 'Mọi lần thanh toán và giao dịch dòng tiền liên kết sẽ bị xóa, số dư tài khoản được hoàn nguyên.', danger: true, confirmText: 'Xóa' })) del.mutate();
                 }}
               >
-                <Trash2 size={14} />
+                <Trash2 size={16} /> Xóa
               </button>
             </div>
           )}
@@ -184,22 +196,28 @@ function DebtForm({ debt, initialType, onClose }: { debt?: Debt; initialType?: '
       }
     >
       <div className="space-y-4">
-        {!debt && (
-          <Segmented
-            className="w-full"
-            value={type}
-            onChange={setType}
-            options={[
-              { value: 'RECEIVABLE', label: 'Người khác nợ mình' },
-              { value: 'PAYABLE', label: 'Mình nợ người khác' },
-            ]}
-          />
+        <Segmented
+          className="w-full"
+          value={type}
+          onChange={setType}
+          options={[
+            { value: 'RECEIVABLE', label: 'Cho vay (người nợ mình)' },
+            { value: 'PAYABLE', label: 'Đi vay (mình nợ)' },
+          ]}
+        />
+        {debt && type !== debt.debt_type && (
+          <p className="rounded-xl bg-gold/10 p-2.5 text-[12px]">Đổi loại khoản nợ: các giao dịch tiền đã ghi cho khoản này sẽ được đảo chiều theo, số dư tài khoản tự tính lại.</p>
         )}
         <Field label="Tên đối tượng">
-          <input className="input" value={person} onChange={(e) => setPerson(e.target.value)} autoFocus maxLength={100} />
+          <input className="input" list="debt-names" value={person} onChange={(e) => setPerson(e.target.value)} autoFocus={!debt && !initialPerson} maxLength={100} />
+          <datalist id="debt-names">
+            {names.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
         </Field>
-        <Field label="Số tiền gốc">
-          <MoneyInput value={amount} onChange={setAmount} />
+        <Field label={debt ? 'Số tiền gốc' : 'Số tiền'}>
+          <MoneyInput value={amount} onChange={setAmount} big tone={type === 'RECEIVABLE' ? 'income' : 'expense'} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Ngày phát sinh">
@@ -209,8 +227,7 @@ function DebtForm({ debt, initialType, onClose }: { debt?: Debt; initialType?: '
             <input type="date" className="input" value={due} onChange={(e) => setDue(e.target.value)} />
           </Field>
         </div>
-        {!debt && (
-          <div className="rounded-xl border border-line p-3">
+        <div className="rounded-xl border border-line p-3">
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={record} onChange={(e) => setRecord(e.target.checked)} />
               <span>
@@ -229,7 +246,6 @@ function DebtForm({ debt, initialType, onClose }: { debt?: Debt; initialType?: '
               </select>
             )}
           </div>
-        )}
         <Field label="Ghi chú">
           <input className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
         </Field>
@@ -266,7 +282,7 @@ function PaymentForm({ debt, onClose }: { debt: Debt; onClose: () => void }) {
     >
       <div className="space-y-4">
         <Field label="Số tiền" hint={`Còn lại ${vnd(debt.remaining)}. Có thể thanh toán một phần.`}>
-          <MoneyInput value={amount} onChange={setAmount} autoFocus big />
+          <MoneyInput value={amount} onChange={setAmount} autoFocus big tone={debt.debt_type === 'RECEIVABLE' ? 'income' : 'expense'} />
         </Field>
         <Field label="Ngày thanh toán">
           <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -328,7 +344,7 @@ function DebtDetail({ id, onClose }: { id: number; onClose: () => void }) {
                 </div>
                 <Money value={p.amount} className="font-semibold" />
                 <button
-                  className="btn-ghost h-8 w-8 p-0 text-expense"
+                  className="btn-ghost h-10 w-10 p-0 text-expense"
                   aria-label="Xóa"
                   onClick={async () => {
                     if (await confirm({ title: 'Xóa lần thanh toán?', message: 'Giao dịch dòng tiền liên kết cũng sẽ bị xóa, số dư được hoàn nguyên.', danger: true, confirmText: 'Xóa' })) del.mutate(p.id);
@@ -342,5 +358,20 @@ function DebtDetail({ id, onClose }: { id: number; onClose: () => void }) {
         </>
       )}
     </Modal>
+  );
+}
+
+/** Bật/tắt tính khoản nợ vào Tổng tài sản trên Tổng quan. */
+function IncludeToggle({ debt }: { debt: Debt }) {
+  const on = debt.include_in_total !== 0;
+  const set = useAction((v: boolean) => api.post(`/debts/${debt.id}/include`, { include: v }), { success: on ? 'Đã bỏ khỏi Tổng tài sản' : 'Đã tính vào Tổng tài sản' });
+  return (
+    <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-latte/30 px-3 py-2 text-[13px]">
+      <span>
+        Tính vào Tổng tài sản
+        <span className="block text-[11px] text-muted">{debt.debt_type === 'RECEIVABLE' ? 'Cộng số còn phải thu' : 'Trừ số còn phải trả'}</span>
+      </span>
+      <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--c-primary))]" checked={on} disabled={set.isPending} onChange={(e) => set.mutate(e.target.checked)} />
+    </label>
   );
 }

@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { AlertTriangle, Loader2, MoreVertical, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { formatAmountInput, parseAmountInput, vnd } from '@/lib/format';
+import { vnd } from '@/lib/format';
 
 export { clsx };
 
@@ -175,51 +175,7 @@ export function Field({ label, children, hint, error, className }: { label?: str
   );
 }
 
-export function MoneyInput({
-  value,
-  onChange,
-  autoFocus,
-  className,
-  big,
-  allowNegative,
-  placeholder = '0',
-  id,
-}: {
-  value: number | null;
-  onChange: (v: number | null) => void;
-  autoFocus?: boolean;
-  className?: string;
-  big?: boolean;
-  allowNegative?: boolean;
-  placeholder?: string;
-  id?: string;
-}) {
-  const [neg, setNeg] = useState(value !== null && value < 0);
-  const text = value === null ? '' : formatAmountInput(String(Math.abs(value)));
-  return (
-    <div className={clsx('relative', className)}>
-      {allowNegative && (
-        <button type="button" onClick={() => { setNeg(!neg); if (value) onChange(-value); }} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-md px-2 text-sm font-bold text-coffee">
-          {neg ? '−' : '+'}
-        </button>
-      )}
-      <input
-        id={id}
-        className={clsx('input num pr-10', big && 'h-14 text-2xl font-semibold', allowNegative && 'pl-9')}
-        inputMode="numeric"
-        autoComplete="off"
-        autoFocus={autoFocus}
-        placeholder={placeholder}
-        value={text}
-        onChange={(e) => {
-          const n = parseAmountInput(e.target.value);
-          onChange(n === null ? null : neg ? -n : n);
-        }}
-      />
-      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted">₫</span>
-    </div>
-  );
-}
+export { MoneyInput } from './CalcPad';
 
 export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; tone?: string }[]; className?: string }) {
   return (
