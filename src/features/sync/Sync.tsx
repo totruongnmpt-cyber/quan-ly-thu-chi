@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Cloud, CloudOff, CloudUpload, Copy, Download, KeyRound, LogOut, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
+import { AlertTriangle, Cloud, CloudOff, CloudUpload, Copy, Download, KeyRound, LogOut, Mail, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, Field, Modal, Spinner, clsx, useConfirm, useToast } from '@/components/ui';
 import { cancelDeviceLogin, connectDrive, connectDriveAndroid, disconnectDrive, getSyncState, isAndroidApp, openDeviceUrl, resolveConflict, subscribeSync, syncNow, type SyncState } from '@/local/drive';
 import { dmy } from '@/lib/format';
 import { download } from '@/lib/api';
-import { changeCloudPassword, cloudConfigured, lastLogin, cloudSyncNow, getCloudState, resolveCloudConflict, sendPasswordReset, signInCloud, signOutCloud, subscribeCloud, type CloudState } from '@/local/cloud';
+import { changeCloudPassword, cloudConfigured, getRecoveryInfo, refreshRecoveryInfo, setRecoveryEmail, type RecoveryInfo, lastLogin, cloudSyncNow, getCloudState, resolveCloudConflict, sendPasswordReset, signInCloud, signOutCloud, subscribeCloud, type CloudState } from '@/local/cloud';
 
 export function useSyncState(): SyncState {
   return useSyncExternalStore(subscribeSync, getSyncState);
@@ -233,6 +233,7 @@ export function CloudLoginForm({ onDone, compact, separate }: { onDone?: (login:
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const prev = lastLogin();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -261,7 +262,7 @@ export function CloudLoginForm({ onDone, compact, separate }: { onDone?: (login:
           </button>
         ))}
       </div>
-      <Field label="Tên đăng nhập hoặc email" hint={mode === 'create' ? 'Chữ không dấu, số, dấu chấm. Dùng email thật nếu muốn lấy lại mật khẩu khi quên.' : undefined}>
+      <Field label="Tên đăng nhập hoặc email" hint={mode === 'create' ? 'Chữ không dấu, số, dấu chấm. Sau khi tạo, vào Cài đặt > Tài khoản đồng bộ gắn email khôi phục để lấy lại mật khẩu khi quên.' : undefined}>
         <input className="input" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="ví dụ: thao" autoComplete="username" autoCapitalize="none" spellCheck={false} />
       </Field>
       <Field label="Mật khẩu tài khoản" hint={mode === 'create' ? 'Tối thiểu 8 ký tự' : undefined}>
@@ -290,22 +291,101 @@ export function CloudLoginForm({ onDone, compact, separate }: { onDone?: (login:
         <button className="btn-primary btn-sm" disabled={busy || !login.trim() || !pw}>
           {busy ? <Spinner /> : <UserRound size={14} />} {mode === 'login' ? 'Đăng nhập và đồng bộ' : 'Tạo tài khoản và đồng bộ'}
         </button>
-        {mode === 'login' && login.includes('@') && (
+        {mode === 'login' && (
           <button
             type="button"
             className="btn-ghost btn-sm"
-            onClick={() =>
-              sendPasswordReset(login).then(
-                () => toast('Đã gửi thư đặt lại mật khẩu tới ' + login.trim()),
-                (e2: Error) => setErr(e2.message),
-              )
-            }
+            disabled={busy}
+            onClick={() => {
+              setErr(null);
+              setInfo(null);
+              if (!login.trim()) return setErr('Nhập tên đăng nhập (hoặc email) trước, rồi bấm "Quên mật khẩu?"');
+              setBusy(true);
+              sendPasswordReset(login)
+                .then(
+                  (to) => setInfo(`Đã gửi thư đặt lại mật khẩu tới ${to}. Mở thư (xem cả mục Thư rác), bấm link để đặt mật khẩu mới, rồi quay lại đây đăng nhập bằng tên đăng nhập và mật khẩu mới.`),
+                  (e2: Error) => setErr(e2.message),
+                )
+                .finally(() => setBusy(false));
+            }}
           >
             Quên mật khẩu?
           </button>
         )}
       </div>
+      {info && <p className="rounded-xl bg-income/10 p-3 text-[12px]">{info}</p>}
     </form>
+  );
+}
+
+/** Email khôi phục: để tự lấy lại mật khẩu khi quên (Firebase gửi link đặt lại mật khẩu về email này). */
+function RecoveryEmail() {
+  const toast = useToast();
+  const [info, setInfo] = useState<RecoveryInfo>(getRecoveryInfo());
+  const [editing, setEditing] = useState(false);
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void refreshRecoveryInfo().then(setInfo);
+  }, []);
+  if (!info.canSet)
+    return info.email ? <p className="text-[12px] text-muted">Quên mật khẩu: thư đặt lại mật khẩu gửi về {info.email}.</p> : null;
+  return (
+    <div className="space-y-2 rounded-xl bg-latte/30 p-3" data-testid="recovery-email">
+      <p className="flex items-center gap-2 font-semibold">
+        <Mail size={14} /> Email khôi phục
+      </p>
+      {info.email ? (
+        <p>
+          Đã gắn: <b>{info.email}</b>. Khi quên mật khẩu, bấm "Quên mật khẩu?" ở màn hình đăng nhập, thư đặt lại mật khẩu sẽ gửi về email này.
+        </p>
+      ) : (
+        <p className="text-gold">Chưa gắn email. Nếu quên mật khẩu sẽ không tự lấy lại được.</p>
+      )}
+      {info.pending && info.pending !== info.email && (
+        <p className="text-[12px]">
+          Đã gửi thư xác nhận tới <b>{info.pending}</b>. Mở thư (xem cả Thư rác) và bấm link để hoàn tất. Sau khi xác nhận, máy này và máy khác có thể phải đăng nhập lại bằng tên đăng nhập như cũ.
+          <button className="ml-1 underline" onClick={() => void refreshRecoveryInfo().then(setInfo)}>
+            Tôi đã bấm link
+          </button>
+        </p>
+      )}
+      {editing ? (
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              await setRecoveryEmail(email);
+              setInfo(getRecoveryInfo());
+              setEditing(false);
+              setEmail('');
+              toast('Đã gửi thư xác nhận. Mở email và bấm link để hoàn tất.');
+            } catch (e2) {
+              toast((e2 as Error).message, 'error');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Field label="Email thật của bạn">
+            <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ten@gmail.com" autoComplete="email" autoCapitalize="none" spellCheck={false} />
+          </Field>
+          <button className="btn-primary btn-sm mb-1" disabled={busy || !email.includes('@')}>
+            {busy ? <Spinner /> : null} Gửi thư xác nhận
+          </button>
+          <button type="button" className="btn-ghost btn-sm mb-1" onClick={() => setEditing(false)}>
+            Hủy
+          </button>
+        </form>
+      ) : (
+        <button className="btn-outline btn-sm" onClick={() => setEditing(true)}>
+          <Mail size={14} /> {info.email || info.pending ? 'Đổi email khôi phục' : 'Gắn email khôi phục'}
+        </button>
+      )}
+      <p className="text-[11px] text-muted">Vẫn đăng nhập bằng tên đăng nhập như cũ. Dữ liệu không thay đổi.</p>
+    </div>
   );
 }
 
@@ -375,6 +455,7 @@ function CloudCard() {
               <LogOut size={14} /> Đăng xuất
             </button>
           </div>
+          <RecoveryEmail />
           {changing && (
             <form
               className="flex flex-wrap items-end gap-2"

@@ -173,9 +173,34 @@ App **không tự ghi đè**. App hiện hộp thoại "Chọn dữ liệu để
 
 **Lưu ý:**
 
-- Nếu dùng tên đăng nhập (không phải email) mà quên mật khẩu thì không lấy lại được qua email. Muốn có chức năng "Quên mật khẩu", hãy tạo tài khoản bằng email thật.
+- Tài khoản dùng tên đăng nhập nên gắn **email khôi phục** (xem mục dưới) để tự lấy lại mật khẩu khi quên.
 - Gói miễn phí Firebase có 1 GB lưu trữ, khoảng 50.000 lượt đọc và 20.000 lượt ghi mỗi ngày. Dùng cá nhân thì dư.
 - Nếu đưa bản web lên Netlify: vào Firebase → Authentication → Settings → Authorized domains, thêm tên miền Netlify của anh (dạng `xxx.netlify.app`). Bản APK không cần bước này.
+
+### I2. Quên mật khẩu: email khôi phục
+
+**Người quản trị làm 1 lần (trên máy tính):** cập nhật Firestore Rules để app lưu được email khôi phục.
+
+1. Vào https://console.firebase.google.com, chọn dự án `quan-ly-thu-chi-b7f3e`.
+2. Menu trái → **Firestore Database** → tab **Rules**.
+3. Thêm khối `match /logins/{name} { ... }` trong file mẫu `docs/firestore.rules` vào ngay trên dòng `// Cho admin liệt kê danh sách người dùng`. Giữ nguyên UID admin đang có. Bấm **Publish**.
+4. (Nên làm) Menu trái → **Authentication** → **Templates**: bấm biểu tượng bút ở **Password reset** và **Email address change**, đổi "Sender name" thành `Quản lý thu chi`. Bấm **Template language** đổi sang **Vietnamese**. Lưu.
+
+**Mỗi người dùng gắn email của mình:**
+
+1. Đăng nhập, vào Cài đặt → Xuất & sao lưu → **Tài khoản đồng bộ** → **Gắn email khôi phục**.
+2. Nhập email thật, bấm **Gửi thư xác nhận**. Mở email (xem cả Thư rác), bấm link trong thư.
+3. Quay lại app bấm **Tôi đã bấm link**. Các máy có thể phải đăng nhập lại một lần, vẫn bằng tên đăng nhập và mật khẩu cũ.
+
+Tên đăng nhập, mật khẩu và dữ liệu không đổi. Chỉ là tài khoản có thêm email để nhận thư.
+
+**Khi quên mật khẩu:** ở ô đăng nhập, nhập tên đăng nhập, bấm **Quên mật khẩu?**. Mở thư, bấm link, đặt mật khẩu mới, rồi quay lại đăng nhập bằng tên đăng nhập + mật khẩu mới. Dữ liệu giữ nguyên.
+
+**Lưu ý:**
+
+- Ai biết tên đăng nhập của anh thì có thể tra ra email khôi phục (không xem được mật khẩu hay dữ liệu). Không dùng tên đăng nhập trùng số điện thoại hay thông tin nhạy cảm.
+- Tài khoản chưa gắn email mà quên mật khẩu thì vẫn không tự lấy lại được.
+- Đổi mật khẩu trên một máy thì máy khác phải đăng nhập lại bằng mật khẩu mới.
 
 ## Phần G. iPhone
 

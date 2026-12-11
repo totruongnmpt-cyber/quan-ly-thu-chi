@@ -9,6 +9,14 @@ const ROOT = 'projects/demo/databases/(default)/documents';
 class FakeFirebase {
   users = new Map<string, { uid: string; password: string }>();
   docs = new Map<string, { fields: Record<string, unknown>; updateTime: string }>();
+  oob: { requestType: string; email?: string; newEmail?: string; uid?: string }[] = [];
+  emailOf = (uid: string) => [...this.users.entries()].find(([, u]) => u.uid === uid)?.[0];
+  /** Người dùng bấm link xác nhận đổi email trong thư. */
+  confirmEmail(uid: string, newEmail: string) {
+    const old = this.emailOf(uid)!;
+    this.users.set(newEmail, this.users.get(old)!);
+    this.users.delete(old);
+  }
   n = 0;
   stamp = () => new Date(Date.now() + ++this.n).toISOString();
   head = (uid: string) => this.docs.get(`${ROOT}/users/${uid}/sync/head`);
@@ -18,14 +26,19 @@ async function wire(ctx: BrowserContext, fb: FakeFirebase) {
   await ctx.addInitScript(() => {
     (window as unknown as { __MMC_FIREBASE__: unknown }).__MMC_FIREBASE__ = { apiKey: 'test-key', projectId: 'demo' };
   });
-  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS' };
   const reply = (status: number, body: unknown) => ({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const tokenOf = (uid: string) => 'tok-' + uid;
   await ctx.route('https://identitytoolkit.googleapis.com/**', async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const b = req.postDataJSON() as { email: string; password: string };
+    const b = req.postDataJSON() as { email: string; password: string; requestType?: string; idToken?: string; newEmail?: string };
     const path = new URL(req.url()).pathname;
+    if (path.endsWith('accounts:sendOobCode')) {
+      fb.oob.push({ requestType: b.requestType!, email: b.email, newEmail: b.newEmail, uid: b.idToken?.replace('tok-', '') });
+      return route.fulfill(reply(200, { email: b.email ?? b.newEmail }));
+    }
+    if (path.endsWith('accounts:lookup')) return route.fulfill(reply(200, { users: [{ email: fb.emailOf(b.idToken!.replace('tok-', '')) }] }));
     if (path.endsWith('accounts:signUp')) {
       if (fb.users.has(b.email)) return route.fulfill(reply(400, { error: { message: 'EMAIL_EXISTS' } }));
       fb.users.set(b.email, { uid: 'u' + (fb.users.size + 1), password: b.password });
@@ -50,6 +63,19 @@ async function wire(ctx: BrowserContext, fb: FakeFirebase) {
     const own = (name: string) => name.startsWith(`${ROOT}/users/${uid}/`);
     const canRead = (name: string) => own(name) || (admin && name.startsWith(`${ROOT}/users/`));
     const path = decodeURIComponent(new URL(req.url()).pathname).replace(/^\/v1\//, '');
+    // Bảng tên đăng nhập -> email khôi phục, theo docs/firestore.rules
+    if (path.startsWith(`${ROOT}/logins/`)) {
+      const name = path.slice(`${ROOT}/logins/`.length);
+      const cur = fb.docs.get(path);
+      if (req.method() === 'GET') return route.fulfill(cur ? reply(200, { name: path, fields: cur.fields, updateTime: cur.updateTime }) : reply(404, { error: { status: 'NOT_FOUND' } }));
+      if (req.method() === 'PATCH') {
+        const { fields } = req.postDataJSON() as { fields: { uid: { stringValue: string } } };
+        const ok = fields.uid.stringValue === uid && (cur ? (cur.fields.uid as { stringValue: string }).stringValue === uid : fb.emailOf(uid) === `${name}@quanlythuchi.app`);
+        if (!ok) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
+        fb.docs.set(path, { fields, updateTime: fb.stamp() });
+        return route.fulfill(reply(200, { name: path, fields }));
+      }
+    }
     if (req.method() === 'GET') {
       if (!own(path)) return route.fulfill(reply(403, { error: { status: 'PERMISSION_DENIED' } }));
       const d = fb.docs.get(path);
@@ -304,4 +330,79 @@ test('đổi tài khoản trên cùng máy: dữ liệu mỗi tài khoản giữ
   expect(JSON.stringify(fb.head('u1')!.fields)).toBe(thaoHead);
   expect(errors).toEqual([]);
   await ctx.close();
+});
+
+test('quên mật khẩu: gắn email khôi phục, vẫn đăng nhập bằng tên cũ, gửi thư đặt lại mật khẩu, dữ liệu giữ nguyên', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Chạy một lần là đủ');
+  test.setTimeout(120_000);
+  const fb = new FakeFirebase();
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  await wire(ctx, fb);
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await setup(page, 'Thảo');
+  await addExpense(page, 'Phở của Thảo', '45000');
+  await loginInSettings(page, true, 'thao');
+  await expect.poll(() => !!fb.head('u1'), { timeout: 15_000 }).toBe(true);
+
+  // Chưa gắn email: bấm Quên mật khẩu thì báo rõ, không gửi gì
+  const phoneCtx = await browser.newContext({ ...devices['Pixel 7'] });
+  await wire(phoneCtx, fb);
+  const phone = await phoneCtx.newPage();
+  await setup(phone, 'Thảo');
+  await phone.goto('/settings?tab=data');
+  await phone.getByPlaceholder('ví dụ: thao').fill('thao');
+  await phone.getByRole('button', { name: 'Quên mật khẩu?' }).click();
+  await expect(phone.getByText(/chưa gắn email khôi phục/)).toBeVisible();
+  expect(fb.oob).toHaveLength(0);
+
+  // Gắn email khôi phục trong Cài đặt
+  await page.goto('/settings?tab=data');
+  const box = page.getByTestId('recovery-email');
+  await expect(box.getByText('Chưa gắn email')).toBeVisible();
+  await box.getByRole('button', { name: 'Gắn email khôi phục' }).click();
+  await box.getByPlaceholder('ten@gmail.com').fill('Thao.Ta@Gmail.com');
+  await box.getByRole('button', { name: 'Gửi thư xác nhận' }).click();
+  await expect(box.getByText(/Đã gửi thư xác nhận tới/)).toBeVisible();
+  expect(fb.oob.at(-1)).toMatchObject({ requestType: 'VERIFY_AND_CHANGE_EMAIL', newEmail: 'thao.ta@gmail.com', uid: 'u1' });
+  expect(fb.docs.get(`${ROOT}/logins/thao`)?.fields).toMatchObject({ uid: { stringValue: 'u1' }, email: { stringValue: 'thao.ta@gmail.com' } });
+
+  // Chưa bấm link: đăng nhập bằng tên cũ vẫn được (rơi về email cũ)
+  await phone.locator('input[autocomplete=current-password]').fill(PASSWORD);
+  await phone.getByRole('button', { name: 'Đăng nhập và đồng bộ' }).click();
+  await expect(phone.getByText(/Đã đăng nhập/).first()).toBeVisible();
+  await phone.getByRole('button', { name: 'Đăng xuất' }).click();
+  await phone.getByRole('dialog').getByRole('button', { name: 'Đăng xuất' }).click();
+
+  // Bấm link xác nhận: email tài khoản đổi, UID giữ nguyên
+  fb.confirmEmail('u1', 'thao.ta@gmail.com');
+  await box.getByRole('button', { name: 'Tôi đã bấm link' }).click();
+  await expect(box.getByText('thao.ta@gmail.com')).toBeVisible();
+  await expect(box.getByText('Chưa gắn email')).toHaveCount(0);
+
+  // Quên mật khẩu bằng tên đăng nhập: thư gửi tới email khôi phục, hiện email đã che bớt
+  await phone.getByPlaceholder('ví dụ: thao').fill('thao');
+  await phone.getByRole('button', { name: 'Quên mật khẩu?' }).click();
+  await expect(phone.getByText(/Đã gửi thư đặt lại mật khẩu tới t\*\*\*a@gmail.com/)).toBeVisible();
+  expect(fb.oob.at(-1)).toMatchObject({ requestType: 'PASSWORD_RESET', email: 'thao.ta@gmail.com' });
+
+  // Đặt mật khẩu mới qua link, rồi đăng nhập bằng tên đăng nhập cũ + mật khẩu mới: dữ liệu vẫn còn
+  fb.users.get('thao.ta@gmail.com')!.password = 'matkhaumoi99';
+  await phone.locator('input[autocomplete=current-password]').fill('matkhaumoi99');
+  await phone.getByRole('button', { name: 'Đăng nhập và đồng bộ' }).click();
+  await expect(phone.getByText(/Đã đăng nhập/).first()).toBeVisible();
+  await expect(phone.getByText(/Đang dùng tài khoản/)).toContainText('thao');
+  await phone.goto('/transactions');
+  await expect(phone.getByText('Phở của Thảo').filter({ visible: true }).first()).toBeVisible();
+
+  // Không ai tạo được tài khoản mới trùng tên "thao"
+  const other = await (await browser.newContext()).newPage();
+  await wire(other.context(), fb);
+  await setup(other, 'Kẻ lạ');
+  await loginInSettings(other, true, 'thao');
+  await expect(other.getByText(/Tên đăng nhập này đã có người dùng/)).toBeVisible();
+  expect(errors).toEqual([]);
+  await ctx.close();
+  await phoneCtx.close();
 });
