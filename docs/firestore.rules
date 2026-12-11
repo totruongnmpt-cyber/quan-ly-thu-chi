@@ -10,6 +10,20 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == uid;
       allow read: if isAdmin();
     }
+    // Email khôi phục: tên đăng nhập -> email (để đăng nhập và lấy lại mật khẩu bằng tên đăng nhập).
+    // Ai biết tên đăng nhập thì đọc được email của tên đó, nhưng không liệt kê được cả bảng.
+    // Chỉ chính chủ được tạo (lúc tạo phải đang đăng nhập bằng đúng tên đó) và sửa.
+    match /logins/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.auth != null
+        && request.auth.token.email == name + '@quanlythuchi.app'
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if false;
+    }
     // Cho admin liệt kê danh sách người dùng (trang Quản trị)
     match /{path=**}/sync/{doc} {
       allow read: if isAdmin();

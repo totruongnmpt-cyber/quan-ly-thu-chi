@@ -41,6 +41,8 @@ interface Meta {
   dirty: boolean;
   lastSync: string | null;
   uploaded: string[];
+  email?: string | null; // email thật của tài khoản Firebase (tên đăng nhập chưa gắn email: ...@quanlythuchi.app)
+  recoveryPending?: string | null; // email khôi phục đã gửi thư xác nhận, chờ bấm link
 }
 
 const META_KEY = 'cloud:meta';
@@ -72,6 +74,33 @@ export function loginToEmail(login: string): string {
   return `${s}@${EMAIL_DOMAIN}`;
 }
 const displayLogin = (email: string) => (email.endsWith('@' + EMAIL_DOMAIN) ? email.slice(0, -EMAIL_DOMAIN.length - 1) : email);
+const isUsername = (login: string) => !login.trim().includes('@');
+const fakeEmail = (email: string | null | undefined) => !email || email.endsWith('@' + EMAIL_DOMAIN);
+
+/** d***n@gmail.com: hiện vừa đủ để người dùng nhận ra email của mình. */
+export function maskEmail(email: string) {
+  const [u, d] = email.split('@');
+  return (u.length <= 2 ? u[0] + '*' : u[0] + '***' + u[u.length - 1]) + '@' + d;
+}
+
+// ---------- Email khôi phục ----------
+// Tài khoản tạo bằng tên đăng nhập có email giả nên Firebase không gửi được thư đặt lại mật khẩu.
+// Gắn email khôi phục = đổi email của tài khoản Firebase sang email thật (qua link xác nhận), UID và dữ liệu giữ nguyên.
+// Bảng logins/{tên đăng nhập} -> email giúp vẫn đăng nhập và lấy lại mật khẩu bằng tên đăng nhập.
+// Firestore Rules: ai biết tên đăng nhập thì đọc được email này (không liệt kê được cả bảng, không đọc được mật khẩu);
+// chỉ chính chủ được tạo/sửa (lúc tạo phải đang đăng nhập đúng tên đó).
+/** Các email có thể đang gắn với tên đăng nhập: email mới nhất trước, rồi email đã xác nhận trước đó. */
+async function lookupLogin(name: string): Promise<string[]> {
+  let res: Response;
+  try {
+    res = await fetch(`${API()}/logins/${encodeURIComponent(name)}?key=${encodeURIComponent(cfg().apiKey)}`);
+  } catch {
+    throw new Error('Không kết nối được máy chủ. Kiểm tra mạng.');
+  }
+  if (!res.ok) return []; // 404: chưa gắn email; 403: Rules chưa cập nhật -> coi như chưa gắn
+  const f = ((await res.json().catch(() => ({}))) as FsDoc).fields ?? {};
+  return [...new Set([f.email?.stringValue, f.prev?.stringValue].filter((x): x is string => !!x && x.includes('@')))];
+}
 
 // ---------- Xác thực ----------
 class AuthError extends Error {}
@@ -644,7 +673,20 @@ export async function signInCloud(login: string, password: string, create: boole
   if (!cloudConfigured()) throw new Error('App chưa được cấu hình Firebase');
   const email = loginToEmail(login);
   if (create && password.length < 8) throw new Error('Mật khẩu tối thiểu 8 ký tự');
-  const r = await authPost(create ? 'accounts:signUp' : 'accounts:signInWithPassword', { email, password, returnSecureToken: true });
+  const name = isUsername(login) ? login.trim().toLowerCase() : null;
+  const mapped = name ? await lookupLogin(name) : [];
+  if (create && mapped.length) throw new Error(AUTH_MSG.EMAIL_EXISTS);
+  // Tên đăng nhập đã gắn email khôi phục: thử email thật trước; email mới chưa xác nhận thì tài khoản vẫn dùng email cũ
+  const candidates = create ? [email] : [...new Set([...mapped, email])];
+  let r: Awaited<ReturnType<typeof authPost>> | null = null;
+  for (let i = 0; i < candidates.length && !r; i++) {
+    try {
+      r = await authPost(create ? 'accounts:signUp' : 'accounts:signInWithPassword', { email: candidates[i], password, returnSecureToken: true });
+    } catch (e) {
+      if (i === candidates.length - 1 || (e as Error).message !== AUTH_MSG.INVALID_LOGIN_CREDENTIALS) throw e;
+    }
+  }
+  if (!r) throw new Error(AUTH_MSG.INVALID_LOGIN_CREDENTIALS);
   if (meta.uid !== r.localId) {
     if (isInitialized() && (meta.uid !== null || separate)) {
       meta.enabled = false; // dừng đồng bộ tài khoản cũ trong lúc chuyển
@@ -657,7 +699,9 @@ export async function signInCloud(login: string, password: string, create: boole
     }
   }
   meta.uid = r.localId;
-  meta.login = displayLogin(r.email ?? email);
+  meta.login = name ?? displayLogin(r.email ?? email);
+  meta.email = r.email ?? email;
+  if (meta.recoveryPending && meta.recoveryPending === meta.email) meta.recoveryPending = null;
   meta.refreshToken = r.refreshToken;
   meta.enabled = true;
   idToken = { v: r.idToken, exp: Date.now() + Number(r.expiresIn ?? 3600) * 1000 };
@@ -671,10 +715,74 @@ export async function signInCloud(login: string, password: string, create: boole
   return state;
 }
 
+/** Gửi thư đặt lại mật khẩu. Nhập tên đăng nhập (đã gắn email khôi phục) hoặc email. Trả về email đã che bớt. */
 export async function sendPasswordReset(login: string) {
-  const email = loginToEmail(login);
-  if (email.endsWith('@' + EMAIL_DOMAIN)) throw new Error('Tên đăng nhập không gắn email nên không gửi được thư lấy lại mật khẩu.');
-  await authPost('accounts:sendOobCode', { requestType: 'PASSWORD_RESET', email });
+  let emails = [loginToEmail(login)];
+  if (fakeEmail(emails[0])) {
+    emails = await lookupLogin(login.trim().toLowerCase());
+    if (!emails.length) throw new Error('Tài khoản này chưa gắn email khôi phục nên không gửi được thư lấy lại mật khẩu. Nhờ người quản trị hỗ trợ.');
+  }
+  // Nếu vừa đổi email mà chưa xác nhận, gửi cả email cũ; Firebase chỉ gửi tới email đúng của tài khoản.
+  for (const email of emails) await authPost('accounts:sendOobCode', { requestType: 'PASSWORD_RESET', email });
+  return emails.map(maskEmail).join(' hoặc ');
+}
+
+export interface RecoveryInfo {
+  email: string | null; // email khôi phục đã xác nhận (null: chưa có)
+  pending: string | null; // đang chờ xác nhận
+  canSet: boolean; // tài khoản đăng nhập bằng tên đăng nhập
+}
+export function getRecoveryInfo(): RecoveryInfo {
+  return { email: fakeEmail(meta.email) ? null : meta.email ?? null, pending: meta.recoveryPending ?? null, canSet: !!meta.login && isUsername(meta.login) };
+}
+
+/** Hỏi lại Firebase email hiện tại của tài khoản (sau khi người dùng bấm link xác nhận). */
+export async function refreshRecoveryInfo(): Promise<RecoveryInfo> {
+  if (!meta.enabled || !meta.refreshToken) return getRecoveryInfo();
+  const t = await token().catch(() => null);
+  if (!t) return getRecoveryInfo();
+  const j = (await authPost('accounts:lookup', { idToken: t }).catch(() => null)) as unknown as { users?: { email?: string }[] } | null;
+  const email = j?.users?.[0]?.email;
+  if (email && email !== meta.email) {
+    meta.email = email;
+    if (meta.recoveryPending === email) meta.recoveryPending = null;
+    await saveMeta();
+  }
+  return getRecoveryInfo();
+}
+
+/**
+ * Gắn (hoặc đổi) email khôi phục cho tài khoản đang đăng nhập bằng tên đăng nhập.
+ * Ghi bảng logins trước, rồi Firebase gửi link xác nhận tới email mới; bấm link thì email tài khoản mới đổi.
+ * Tên đăng nhập, UID và dữ liệu không đổi. Sau khi xác nhận, các máy có thể phải đăng nhập lại.
+ */
+export async function setRecoveryEmail(input: string) {
+  const email = input.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.endsWith('@' + EMAIL_DOMAIN)) throw new Error('Email không đúng dạng');
+  await refreshRecoveryInfo();
+  if (!meta.login || !isUsername(meta.login)) throw new Error('Chỉ tài khoản đăng nhập bằng tên đăng nhập mới cần gắn email khôi phục');
+  const name = meta.login;
+  try {
+    await fs(`/logins/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        fields: { uid: { stringValue: meta.uid ?? '' }, email: { stringValue: email }, prev: { stringValue: fakeEmail(meta.email) ? '' : meta.email! }, login: { stringValue: name } },
+      }),
+    });
+  } catch (e) {
+    if (/từ chối truy cập/.test((e as Error).message)) throw new Error('Máy chủ chưa cho lưu email khôi phục. Người quản trị cần cập nhật Firestore Rules (xem hướng dẫn Phần I).', { cause: e });
+    throw e;
+  }
+  try {
+    await authPost('accounts:sendOobCode', { requestType: 'VERIFY_AND_CHANGE_EMAIL', idToken: await token(), newEmail: email });
+  } catch (e) {
+    const m = (e as Error).message;
+    if (m === AUTH_MSG.EMAIL_EXISTS) throw new Error('Email này đã gắn với một tài khoản khác', { cause: e });
+    if (/CREDENTIAL_TOO_OLD|requires-recent-login/i.test(m)) throw new Error('Vì lý do bảo mật, hãy đăng xuất rồi đăng nhập lại, sau đó gắn email.', { cause: e });
+    throw e;
+  }
+  meta.recoveryPending = email;
+  await saveMeta();
 }
 
 export async function changeCloudPassword(newPassword: string) {
